@@ -31,6 +31,8 @@ type HealthInfo = {
 
 const DEFAULT_BASE_URL = 'https://si.soramitsu.io'
 const BODY_PREVIEW_LIMIT = 300
+const SOLSWAP_HEALTH_DEPLOYMENT_HINT =
+  'Production health must expose ok=true, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, and network=mainnet. Deploy the current solswap-indexer image to si.soramitsu.io.'
 
 export function normalizeBaseUrl(value: string): URL {
   const url = new URL(value)
@@ -90,6 +92,18 @@ function objectKeys(value: unknown): string {
   return Object.keys(value as Record<string, unknown>).sort().join(',') || '<empty object>'
 }
 
+function formatValue(value: unknown): string {
+  if (value === undefined) return '<missing>'
+  if (typeof value === 'string') return value
+  return JSON.stringify(value)
+}
+
+function assertHealthField(value: unknown, expected: string, message: string) {
+  if (value !== expected) {
+    throw new Error(`${message}; received ${formatValue(value)}. ${SOLSWAP_HEALTH_DEPLOYMENT_HINT}`)
+  }
+}
+
 export async function runProductionSmoke(baseUrlInput = process.env.SOLSWAP_INDEXER_BASE_URL || DEFAULT_BASE_URL) {
   const baseUrl = normalizeBaseUrl(baseUrlInput)
   const health = await fetchJson(baseUrl, '/api/indexer/v1/health') as HealthInfo
@@ -97,12 +111,12 @@ export async function runProductionSmoke(baseUrlInput = process.env.SOLSWAP_INDE
     throw new Error('SI production routing points at a TON indexer contract: health contains lastMasterSeqno. Route si.soramitsu.io to the Solswap indexer deployment.')
   }
   if (health.ok !== true) {
-    throw new Error(`SI production routing does not expose the Solswap health contract: expected ok=true, received keys ${objectKeys(health)}.`)
+    throw new Error(`SI production routing does not expose the Solswap health contract: expected ok=true, received keys ${objectKeys(health)}. ${SOLSWAP_HEALTH_DEPLOYMENT_HINT}`)
   }
-  assert.equal(health.serviceId, 'si.soramitsu.io', 'health serviceId must be si.soramitsu.io')
-  assert.equal(health.ecosystem, 'solana', 'health ecosystem must be solana')
-  assert.equal(health.chainId, 'solana:mainnet', 'health chainId must be solana:mainnet')
-  assert.equal(health.network, 'mainnet', 'health network must be mainnet')
+  assertHealthField(health.serviceId, 'si.soramitsu.io', 'health serviceId must be si.soramitsu.io')
+  assertHealthField(health.ecosystem, 'solana', 'health ecosystem must be solana')
+  assertHealthField(health.chainId, 'solana:mainnet', 'health chainId must be solana:mainnet')
+  assertHealthField(health.network, 'mainnet', 'health network must be mainnet')
 
   const serviceInfo = await fetchJson(baseUrl, '/api/indexer/v1/service-info') as ServiceInfo
   assert.equal(serviceInfo.serviceId, 'si.soramitsu.io', 'service-info serviceId must be si.soramitsu.io')

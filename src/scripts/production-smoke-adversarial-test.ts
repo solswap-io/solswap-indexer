@@ -102,6 +102,15 @@ const main = async () => {
   genericHealth['/api/indexer/v1/health'].body = { status: 'ok' }
   await assertSmokeRejects(genericHealth, /SI production routing does not expose the Solswap health contract/)
 
+  const oldDeployedHealth = validRoutes()
+  oldDeployedHealth['/api/indexer/v1/health'].body = {
+    ok: true,
+  }
+  await assertSmokeRejects(
+    oldDeployedHealth,
+    /health serviceId must be si\.soramitsu\.io; received <missing>.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
+
   const wrongHealthIdentity = validRoutes()
   wrongHealthIdentity['/api/indexer/v1/health'].body = {
     ok: true,
