@@ -33,6 +33,8 @@ const DEFAULT_BASE_URL = 'https://si.soramitsu.io'
 const BODY_PREVIEW_LIMIT = 300
 const SOLSWAP_HEALTH_DEPLOYMENT_HINT =
   'Production health must expose ok=true, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, and network=mainnet. Deploy the current solswap-indexer image to si.soramitsu.io.'
+const SOLSWAP_SERVICE_INFO_DEPLOYMENT_HINT =
+  'Production service-info must expose schemaVersion=1, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, network=mainnet, publicBaseUrl=https://si.soramitsu.io, readOnly=true, and endpoints.openapi=/api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to si.soramitsu.io.'
 
 export function normalizeBaseUrl(value: string): URL {
   const url = new URL(value)
@@ -104,6 +106,12 @@ function assertHealthField(value: unknown, expected: string, message: string) {
   }
 }
 
+function assertServiceInfoField(value: unknown, expected: unknown, message: string) {
+  if (value !== expected) {
+    throw new Error(`${message}; received ${formatValue(value)}. ${SOLSWAP_SERVICE_INFO_DEPLOYMENT_HINT}`)
+  }
+}
+
 export async function runProductionSmoke(baseUrlInput = process.env.SOLSWAP_INDEXER_BASE_URL || DEFAULT_BASE_URL) {
   const baseUrl = normalizeBaseUrl(baseUrlInput)
   const health = await fetchJson(baseUrl, '/api/indexer/v1/health') as HealthInfo
@@ -119,18 +127,18 @@ export async function runProductionSmoke(baseUrlInput = process.env.SOLSWAP_INDE
   assertHealthField(health.network, 'mainnet', 'health network must be mainnet')
 
   const serviceInfo = await fetchJson(baseUrl, '/api/indexer/v1/service-info') as ServiceInfo
-  assert.equal(serviceInfo.serviceId, 'si.soramitsu.io', 'service-info serviceId must be si.soramitsu.io')
-  assert.equal(serviceInfo.schemaVersion, 1, 'service-info schemaVersion must be 1')
-  assert.equal(serviceInfo.ecosystem, 'solana', 'service-info ecosystem must be solana')
-  assert.equal(serviceInfo.chainId, 'solana:mainnet', 'service-info chainId must be solana:mainnet')
-  assert.equal(serviceInfo.network, 'mainnet', 'service-info network must be mainnet')
-  assert.equal(
+  assertServiceInfoField(serviceInfo.serviceId, 'si.soramitsu.io', 'service-info serviceId must be si.soramitsu.io')
+  assertServiceInfoField(serviceInfo.schemaVersion, 1, 'service-info schemaVersion must be 1')
+  assertServiceInfoField(serviceInfo.ecosystem, 'solana', 'service-info ecosystem must be solana')
+  assertServiceInfoField(serviceInfo.chainId, 'solana:mainnet', 'service-info chainId must be solana:mainnet')
+  assertServiceInfoField(serviceInfo.network, 'mainnet', 'service-info network must be mainnet')
+  assertServiceInfoField(
     serviceInfo.publicBaseUrl,
     'https://si.soramitsu.io',
     'service-info publicBaseUrl must be https://si.soramitsu.io',
   )
-  assert.equal(serviceInfo.readOnly, true, 'service-info readOnly must be true')
-  assert.equal(
+  assertServiceInfoField(serviceInfo.readOnly, true, 'service-info readOnly must be true')
+  assertServiceInfoField(
     serviceInfo.endpoints?.openapi,
     '/api/indexer/v1/openapi.json',
     'service-info openapi endpoint must be /api/indexer/v1/openapi.json',
