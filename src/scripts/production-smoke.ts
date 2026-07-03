@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict'
-
 type OpenApiSpec = {
   info?: {
     title?: string
@@ -35,6 +33,8 @@ const SOLSWAP_HEALTH_DEPLOYMENT_HINT =
   'Production health must expose ok=true, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, and network=mainnet. Deploy the current solswap-indexer image to si.soramitsu.io.'
 const SOLSWAP_SERVICE_INFO_DEPLOYMENT_HINT =
   'Production service-info must expose schemaVersion=1, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, network=mainnet, publicBaseUrl=https://si.soramitsu.io, readOnly=true, and endpoints.openapi=/api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to si.soramitsu.io.'
+const SOLSWAP_OPENAPI_DEPLOYMENT_HINT =
+  'Production OpenAPI must expose title Solswap Indexer API and required Solana wallet routes at /api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to si.soramitsu.io.'
 
 export function normalizeBaseUrl(value: string): URL {
   const url = new URL(value)
@@ -85,10 +85,6 @@ async function fetchJson(baseUrl: URL, path: string): Promise<unknown> {
   }
 }
 
-function assertPath(spec: OpenApiSpec, path: string) {
-  assert.ok(spec.paths?.[path], `OpenAPI is missing ${path}`)
-}
-
 function objectKeys(value: unknown): string {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return '<non-object>'
   return Object.keys(value as Record<string, unknown>).sort().join(',') || '<empty object>'
@@ -109,6 +105,18 @@ function assertHealthField(value: unknown, expected: string, message: string) {
 function assertServiceInfoField(value: unknown, expected: unknown, message: string) {
   if (value !== expected) {
     throw new Error(`${message}; received ${formatValue(value)}. ${SOLSWAP_SERVICE_INFO_DEPLOYMENT_HINT}`)
+  }
+}
+
+function assertOpenApiTitle(value: unknown) {
+  if (value !== 'Solswap Indexer API') {
+    throw new Error(`OpenAPI title must be Solswap Indexer API; received ${formatValue(value)}. ${SOLSWAP_OPENAPI_DEPLOYMENT_HINT}`)
+  }
+}
+
+function assertOpenApiPath(spec: OpenApiSpec, path: string) {
+  if (!spec.paths?.[path]) {
+    throw new Error(`OpenAPI is missing ${path}. ${SOLSWAP_OPENAPI_DEPLOYMENT_HINT}`)
   }
 }
 
@@ -145,14 +153,14 @@ export async function runProductionSmoke(baseUrlInput = process.env.SOLSWAP_INDE
   )
 
   const spec = await fetchJson(baseUrl, '/api/indexer/v1/openapi.json') as OpenApiSpec
-  assert.equal(spec.info?.title, 'Solswap Indexer API', 'OpenAPI title must be Solswap Indexer API')
-  assertPath(spec, '/api/indexer/v1/service-info')
-  assertPath(spec, '/api/indexer/v1/accounts/{wallet}/balances')
-  assertPath(spec, '/api/indexer/v1/accounts/{wallet}/assets')
-  assertPath(spec, '/api/indexer/v1/accounts/{wallet}/state')
-  assertPath(spec, '/api/indexer/v1/accounts/{wallet}/txs')
-  assertPath(spec, '/api/indexer/v1/tokens/{mint}/metadata')
-  assertPath(spec, '/api/indexer/v1/tokens/metadata')
+  assertOpenApiTitle(spec.info?.title)
+  assertOpenApiPath(spec, '/api/indexer/v1/service-info')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/balances')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/assets')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/state')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/txs')
+  assertOpenApiPath(spec, '/api/indexer/v1/tokens/{mint}/metadata')
+  assertOpenApiPath(spec, '/api/indexer/v1/tokens/metadata')
 
   process.stdout.write(`solswap production smoke ok: ${baseUrl.toString()}\n`)
 }

@@ -189,7 +189,20 @@ const main = async () => {
   const missingOpenApiPath = validRoutes()
   const spec = missingOpenApiPath['/api/indexer/v1/openapi.json'].body as { paths: Record<string, unknown> }
   delete spec.paths['/api/indexer/v1/tokens/metadata']
-  await assertSmokeRejects(missingOpenApiPath, /OpenAPI is missing \/api\/indexer\/v1\/tokens\/metadata/)
+  await assertSmokeRejects(
+    missingOpenApiPath,
+    /OpenAPI is missing \/api\/indexer\/v1\/tokens\/metadata.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
+
+  const missingTitle = validRoutes()
+  missingTitle['/api/indexer/v1/openapi.json'].body = {
+    openapi: '3.0.3',
+    paths: openApiPaths(),
+  }
+  await assertSmokeRejects(
+    missingTitle,
+    /OpenAPI title must be Solswap Indexer API; received <missing>.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
 
   const wrongTitle = validRoutes()
   wrongTitle['/api/indexer/v1/openapi.json'].body = {
@@ -197,7 +210,10 @@ const main = async () => {
     info: { title: 'TONSWAP Indexer API' },
     paths: openApiPaths(),
   }
-  await assertSmokeRejects(wrongTitle, /OpenAPI title must be Solswap Indexer API/)
+  await assertSmokeRejects(
+    wrongTitle,
+    /OpenAPI title must be Solswap Indexer API; received TONSWAP Indexer API.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
 
   process.stdout.write('solswap production smoke adversarial tests passed\n')
 }
