@@ -20,10 +20,11 @@ write_blocked_manifest() {
   "baseUrl": "https://si.soramitsu.io",
   "status": "blocked",
   "releaseEnabled": false,
+  "lastReviewed": "2026-07-10",
   "blockers": [
     "production-deployment-evidence-missing",
     "live-production-smoke-failing",
-    "production-routing-mismatch"
+    "production-mainnet-identity-config-mismatch"
   ],
   "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production",
   "dockerBuildCommand": "docker build -t solswap-indexer:release .",
@@ -62,6 +63,7 @@ write_ready_manifest() {
   "baseUrl": "https://si.soramitsu.io",
   "status": "ready",
   "releaseEnabled": true,
+  "lastReviewed": "2026-07-10",
   "blockers": [],
   "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production",
   "dockerBuildCommand": "docker build -t solswap-indexer:release .",
@@ -111,7 +113,10 @@ write_ready_manifest() {
         "serviceId": "si.soramitsu.io",
         "ecosystem": "solana",
         "chainId": "solana:mainnet",
-        "network": "mainnet"
+        "network": "mainnet",
+        "genesisHash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+        "latestSlot": 123,
+        "syncedAt": 1782432000
       },
       "operator": "release"
     }
@@ -183,6 +188,73 @@ cp "$blocked" "$bad_schema"
 perl -0pi -e 's/"schemaVersion": 1/"schemaVersion": 2/' "$bad_schema"
 expect_failure "bad schema" "schemaVersion must be 1" run_audit "$bad_schema"
 
+cross_service_swap="$tmp_dir/ti-manifest-substitution.json"
+cp "$blocked" "$cross_service_swap"
+node - "$cross_service_swap" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+Object.assign(manifest, {
+  scope: 'ton-indexer-production-deployment-readiness',
+  serviceId: 'ti.soramitsu.io',
+  baseUrl: 'https://ti.soramitsu.io',
+  blockers: [
+    'production-deployment-evidence-missing',
+    'live-production-smoke-failing',
+    'mainnet-registry-placeholders-remain',
+  ],
+  smokeCommand: 'TON_INDEXER_BASE_URL=https://ti.soramitsu.io npm run smoke:production',
+  dockerBuildCommand: 'docker build -t ton-indexer:release .',
+  readyVerificationCommands: [
+    'npm run test:deployment-evidence-template',
+    'npm run generate:deployment-evidence-template -- --output build/reports/production-deployment-evidence-template.json',
+    'npm run test:deployment-evidence-audit',
+    'npm run audit:deployment-evidence -- --require-ready',
+    'docker build -t ton-indexer:release .',
+    'TON_INDEXER_BASE_URL=https://ti.soramitsu.io npm run smoke:production',
+  ],
+});
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure \
+  "cross-service TI manifest substitution" \
+  "serviceId must be si.soramitsu.io" \
+  run_audit "$cross_service_swap"
+
+bad_last_reviewed="$tmp_dir/bad-last-reviewed.json"
+cp "$blocked" "$bad_last_reviewed"
+perl -0pi -e 's/"lastReviewed": "2026-07-10"/"lastReviewed": "today"/' "$bad_last_reviewed"
+expect_failure "bad lastReviewed date" "lastReviewed must be YYYY-MM-DD" run_audit "$bad_last_reviewed"
+
+invalid_calendar_last_reviewed="$tmp_dir/invalid-calendar-last-reviewed.json"
+cp "$blocked" "$invalid_calendar_last_reviewed"
+perl -0pi -e 's/"lastReviewed": "2026-07-10"/"lastReviewed": "2026-02-31"/' "$invalid_calendar_last_reviewed"
+expect_failure "invalid calendar lastReviewed date" "lastReviewed must be a valid YYYY-MM-DD date" run_audit "$invalid_calendar_last_reviewed"
+
+future_last_reviewed="$tmp_dir/future-last-reviewed.json"
+cp "$blocked" "$future_last_reviewed"
+perl -0pi -e 's/"lastReviewed": "2026-07-10"/"lastReviewed": "2999-01-01"/' "$future_last_reviewed"
+expect_failure "future lastReviewed date" "lastReviewed must not be in the future" run_audit "$future_last_reviewed"
+
+stale_multi_record_review="$tmp_dir/stale-multi-record-review.json"
+cp "$ready" "$stale_multi_record_review"
+node - "$stale_multi_record_review" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+const second = structuredClone(manifest.deploymentEvidence[0]);
+second.deploymentId = 'si-release-20260711';
+second.deployedAt = '2026-07-11T00:00:00Z';
+second.smokePassedAt = '2026-07-11T00:00:30Z';
+second.healthInfo.syncedAt = Math.floor(Date.parse(second.smokePassedAt) / 1000);
+manifest.deploymentEvidence.push(second);
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure \
+  "lastReviewed predates later smoke in multiple deployment records" \
+  "lastReviewed must be on or after deploymentEvidence[1].smokePassedAt UTC date" \
+  run_audit "$stale_multi_record_review" --require-ready
+
 release_enabled_blocked="$tmp_dir/release-enabled-blocked.json"
 cp "$blocked" "$release_enabled_blocked"
 perl -0pi -e 's/"releaseEnabled": false/"releaseEnabled": true/' "$release_enabled_blocked"
@@ -190,8 +262,13 @@ expect_failure "release enabled while blocked" "releaseEnabled must remain false
 
 missing_blocker="$tmp_dir/missing-blocker.json"
 cp "$blocked" "$missing_blocker"
-perl -0pi -e 's/,\n    "production-routing-mismatch"//' "$missing_blocker"
-expect_failure "blocked evidence missing routing blocker" "blocked deployment evidence missing blocker production-routing-mismatch" run_audit "$missing_blocker"
+perl -0pi -e 's/,\n    "production-mainnet-identity-config-mismatch"//' "$missing_blocker"
+expect_failure "blocked evidence missing mainnet identity/config blocker" "blocked deployment evidence missing blocker production-mainnet-identity-config-mismatch" run_audit "$missing_blocker"
+
+stale_routing_blocker="$tmp_dir/stale-routing-blocker.json"
+cp "$blocked" "$stale_routing_blocker"
+perl -0pi -e 's/production-mainnet-identity-config-mismatch/production-routing-mismatch/' "$stale_routing_blocker"
+expect_failure "stale routing blocker" "blocked deployment evidence missing blocker production-mainnet-identity-config-mismatch" run_audit "$stale_routing_blocker"
 
 unsupported_blocker="$tmp_dir/unsupported-blocker.json"
 cp "$blocked" "$unsupported_blocker"
@@ -210,7 +287,7 @@ node - "$duplicate_blocker" <<'NODE'
 const fs = require('fs');
 const file = process.argv[2];
 const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
-manifest.blockers.push('production-routing-mismatch');
+manifest.blockers.push('production-mainnet-identity-config-mismatch');
 fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
 NODE
 expect_failure "duplicate deployment evidence blocker" "duplicate deployment evidence blocker" run_audit "$duplicate_blocker"
@@ -286,7 +363,7 @@ expect_failure "ready evidence without live smoke" "ready deployment evidence re
 
 ready_with_blocker="$tmp_dir/ready-with-blocker.json"
 cp "$ready" "$ready_with_blocker"
-perl -0pi -e 's/"blockers": \[\]/"blockers": ["production-routing-mismatch"]/' "$ready_with_blocker"
+perl -0pi -e 's/"blockers": \[\]/"blockers": ["production-mainnet-identity-config-mismatch"]/' "$ready_with_blocker"
 expect_failure "ready evidence carries blockers" "blockers must be empty when deployment evidence is ready" run_audit "$ready_with_blocker" --require-ready
 
 bad_commit="$tmp_dir/bad-commit.json"
@@ -328,6 +405,39 @@ dummy_operator="$tmp_dir/dummy-operator.json"
 cp "$ready" "$dummy_operator"
 perl -0pi -e 's/"operator": "release"/"operator": "dummy operator"/' "$dummy_operator"
 expect_failure "dummy operator evidence" "operator must not be a placeholder operator" run_audit "$dummy_operator" --require-ready
+
+multiline_operator="$tmp_dir/multiline-operator.json"
+cp "$ready" "$multiline_operator"
+node - "$multiline_operator" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.deploymentEvidence[0].operator = 'release\noperator';
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "multiline operator evidence" "operator must be a single-line public value" run_audit "$multiline_operator" --require-ready
+
+secret_operator="$tmp_dir/secret-operator.json"
+cp "$ready" "$secret_operator"
+node - "$secret_operator" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.deploymentEvidence[0].operator = 'ghp_1234567890abcdefghijklmnop';
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "secret-like operator evidence" "operator must not contain secret-like token" run_audit "$secret_operator" --require-ready
+
+secret_value="$tmp_dir/secret-value.json"
+cp "$ready" "$secret_value"
+node - "$secret_value" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.deploymentEvidence[0].deploymentId = 'si-ghp_1234567890abcdefghijklmnop';
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "secret-like deployment evidence value" "deploymentId must not contain secret-like token" run_audit "$secret_value" --require-ready
 
 duplicate_deployment="$tmp_dir/duplicate-deployment.json"
 cp "$ready" "$duplicate_deployment"
@@ -487,6 +597,88 @@ fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
 NODE
 expect_failure "missing health ok evidence" "healthInfo.ok must be true" run_audit "$missing_health_ok" --require-ready
 
+wrong_health_genesis="$tmp_dir/wrong-health-genesis.json"
+cp "$ready" "$wrong_health_genesis"
+node - "$wrong_health_genesis" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.deploymentEvidence[0].healthInfo.genesisHash = 'GH7ome3EiwEr7tu9JuTh2dpYWBJK3z69Xm1ZE3MEE6JC';
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "wrong health genesis evidence" "healthInfo.genesisHash must be 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d" run_audit "$wrong_health_genesis" --require-ready
+
+invalid_health_slot="$tmp_dir/invalid-health-slot.json"
+cp "$ready" "$invalid_health_slot"
+node - "$invalid_health_slot" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.deploymentEvidence[0].healthInfo.latestSlot = 0;
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "invalid health latest slot evidence" "healthInfo.latestSlot must be a positive safe integer" run_audit "$invalid_health_slot" --require-ready
+
+unsafe_health_slot="$tmp_dir/unsafe-health-slot.json"
+cp "$ready" "$unsafe_health_slot"
+node - "$unsafe_health_slot" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.deploymentEvidence[0].healthInfo.latestSlot = Number.MAX_SAFE_INTEGER + 1;
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "unsafe health latest slot evidence" "healthInfo.latestSlot must be a positive safe integer" run_audit "$unsafe_health_slot" --require-ready
+
+string_health_sync="$tmp_dir/string-health-sync.json"
+cp "$ready" "$string_health_sync"
+node - "$string_health_sync" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.deploymentEvidence[0].healthInfo.syncedAt = '1782432000';
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "string health sync evidence" "healthInfo.syncedAt must be a positive Unix timestamp in seconds" run_audit "$string_health_sync" --require-ready
+
+stale_health_sync="$tmp_dir/stale-health-sync.json"
+cp "$ready" "$stale_health_sync"
+node - "$stale_health_sync" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.deploymentEvidence[0].healthInfo.syncedAt = 1782431879;
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "stale health sync evidence" "healthInfo.syncedAt must be within 120 seconds before smokePassedAt" run_audit "$stale_health_sync" --require-ready
+
+future_health_sync="$tmp_dir/future-health-sync.json"
+cp "$ready" "$future_health_sync"
+node - "$future_health_sync" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.deploymentEvidence[0].healthInfo.syncedAt = 1782432031;
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "future health sync evidence" "healthInfo.syncedAt must not be more than 30 seconds after smokePassedAt" run_audit "$future_health_sync" --require-ready
+
+health_sync_boundaries="$tmp_dir/health-sync-boundaries.json"
+cp "$ready" "$health_sync_boundaries"
+node - "$health_sync_boundaries" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+const second = structuredClone(manifest.deploymentEvidence[0]);
+manifest.deploymentEvidence[0].deploymentId = 'si-release-health-old-boundary';
+manifest.deploymentEvidence[0].healthInfo.syncedAt = 1782431880;
+second.deploymentId = 'si-release-health-future-boundary';
+second.healthInfo.syncedAt = 1782432030;
+manifest.deploymentEvidence.push(second);
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+run_audit "$health_sync_boundaries" --require-ready >/dev/null
+
 ton_health_field="$tmp_dir/ton-health-field.json"
 cp "$ready" "$ton_health_field"
 node - "$ton_health_field" <<'NODE'
@@ -518,6 +710,27 @@ bad_deployed_timestamp="$tmp_dir/bad-deployed-timestamp.json"
 cp "$ready" "$bad_deployed_timestamp"
 perl -0pi -e 's/"deployedAt": "2026-06-26T00:00:00Z"/"deployedAt": "2026-06-26"/' "$bad_deployed_timestamp"
 expect_failure "bad deployed timestamp evidence" "deployedAt must be an ISO-8601 UTC second timestamp" run_audit "$bad_deployed_timestamp" --require-ready
+
+impossible_deployed_date="$tmp_dir/impossible-deployed-date.json"
+cp "$ready" "$impossible_deployed_date"
+perl -0pi -e 's/"deployedAt": "2026-06-26T00:00:00Z"/"deployedAt": "2026-02-30T00:00:00Z"/' "$impossible_deployed_date"
+expect_failure "impossible deployed calendar date" "deployedAt must be an ISO-8601 UTC second timestamp" run_audit "$impossible_deployed_date" --require-ready
+
+non_leap_smoke_date="$tmp_dir/non-leap-smoke-date.json"
+cp "$ready" "$non_leap_smoke_date"
+perl -0pi -e 's/"smokePassedAt": "2026-06-26T00:00:00Z"/"smokePassedAt": "2025-02-29T00:05:00Z"/' "$non_leap_smoke_date"
+expect_failure "non-leap-day smoke timestamp" "smokePassedAt must be an ISO-8601 UTC second timestamp" run_audit "$non_leap_smoke_date" --require-ready
+
+hour_24_smoke="$tmp_dir/hour-24-smoke.json"
+cp "$ready" "$hour_24_smoke"
+perl -0pi -e 's/"smokePassedAt": "2026-06-26T00:00:00Z"/"smokePassedAt": "2026-06-26T24:00:00Z"/' "$hour_24_smoke"
+expect_failure "hour-24 smoke timestamp" "smokePassedAt must be an ISO-8601 UTC second timestamp" run_audit "$hour_24_smoke" --require-ready
+
+valid_leap_day="$tmp_dir/valid-leap-day.json"
+cp "$ready" "$valid_leap_day"
+perl -0pi -e 's/"deployedAt": "2026-06-26T00:00:00Z"/"deployedAt": "2024-02-29T00:00:00Z"/; s/"smokePassedAt": "2026-06-26T00:00:00Z"/"smokePassedAt": "2024-02-29T00:05:00Z"/' "$valid_leap_day"
+perl -0pi -e 's/"syncedAt": 1782432000/"syncedAt": 1709165100/' "$valid_leap_day"
+run_audit "$valid_leap_day" --require-ready >/dev/null
 
 future_timestamp="$tmp_dir/future-timestamp.json"
 cp "$ready" "$future_timestamp"

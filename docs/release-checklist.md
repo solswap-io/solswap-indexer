@@ -9,6 +9,9 @@ Use this checklist for every Solana/Solswap indexer release PR from `develop` to
 - Confirm API contract, OpenAPI docs, and production environment notes are final.
 - Confirm no private tokens, RPC credentials, deployment keys, or local
   environment files are committed.
+- Confirm a credential-, path-, and query-bearing `SOLANA_RPC_ENDPOINT` is absent
+  from public health output and startup logs; only the private runtime
+  configuration may contain the complete provider URL.
 - Run `bash ./scripts/test-branch-flow-audit.sh && bash ./scripts/audit-branch-flow.sh`
   and confirm the release branch flow rules still pass.
 - Run `./scripts/audit-public-artifacts.sh` and confirm it passes.
@@ -37,8 +40,11 @@ Use this checklist for every Solana/Solswap indexer release PR from `develop` to
 - Run or confirm green CI for branch-flow audit, public artifact audit,
   TODO-debt audit, install, production dependency audit, tests, build, Docker
   image build, and OpenAPI smoke.
-- Confirm `https://si.soramitsu.io` routing, read-only wallet API posture, and
-  Solana RPC backoff settings.
+- Confirm `https://si.soramitsu.io` serves the Solswap indexer with a mainnet
+  RPC endpoint and the complete health/service-info identity contract. The
+  2026-07-10 evidence remains blocked by
+  `production-mainnet-identity-config-mismatch` until those checks pass.
+- Confirm the read-only wallet API posture and Solana RPC backoff settings.
 - Run `SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production`
   against the deployed service and confirm health, service-info, OpenAPI, and
   required wallet routes pass before declaring the release production-ready.

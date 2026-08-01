@@ -2,6 +2,10 @@
   "name": "solswap-indexer",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
   "description": "Spot analytics indexer for Solswap on Solana",
   "main": "dist/index.js",
   "type": "commonjs",
@@ -9,7 +13,7 @@
     "dev": "tsx src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "test": "tsx src/scripts/smoke.ts && tsx src/scripts/deployment-manifest-test.ts && tsx src/scripts/production-smoke-adversarial-test.ts",
+    "test": "tsx src/scripts/config-test.ts && tsx src/scripts/smoke.ts && tsx src/scripts/deployment-manifest-test.ts && tsx src/scripts/production-smoke-adversarial-test.ts",
     "smoke:production": "tsx src/scripts/production-smoke.ts",
     "generate:deployment-evidence-template": "bash scripts/generate-deployment-evidence-template.sh",
     "audit:deployment-evidence": "bash scripts/audit-deployment-evidence.sh",
@@ -23,11 +27,11 @@
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.0",
     "typescript": "^5.9.3"
   },
   "overrides": {
-    "fast-uri": "^4.0.0",
+    "fast-uri": "^4.1.2",
     "uuid": "^11.1.1",
     "ws": "^8.21.0"
   }

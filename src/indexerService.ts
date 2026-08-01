@@ -33,6 +33,7 @@ import type {
   WalletTransactionsResponse,
 } from './models'
 import type { Config } from './config'
+import { SOLANA_MAINNET_GENESIS_HASH } from './solanaIdentity'
 
 type CacheEntry<T> = {
   expiresAt: number
@@ -52,10 +53,12 @@ const INTERVAL_SECONDS: Record<CandleInterval, number> = {
 
 const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
+const CLUSTER_HEALTH_CACHE_TTL_MS = 5_000
 
 export class IndexerService {
   private readonly connection: Connection
   private readonly cache = new Map<string, CacheEntry<unknown>>()
+  private readonly inFlight = new Map<string, Promise<unknown>>()
   private readonly routePrograms: RouteConfig
   private readonly quoteMint: string | null
 
@@ -67,6 +70,30 @@ export class IndexerService {
       rfq: config.rfqProgramId?.toBase58() ?? null,
     }
     this.quoteMint = config.ssMint?.toBase58() ?? null
+  }
+
+  async getClusterHealth(): Promise<{
+    genesisHash: string
+    latestSlot: number
+    syncedAt: number
+  }> {
+    return this.memoize('cluster-health', async () => {
+      const [genesisHash, latestSlot] = await Promise.all([
+        this.withRpcRetry(() => this.connection.getGenesisHash(), 'getGenesisHash'),
+        this.withRpcRetry(() => this.connection.getSlot('confirmed'), 'getSlot'),
+      ])
+      if (genesisHash !== SOLANA_MAINNET_GENESIS_HASH) {
+        throw new Error('unexpected_solana_genesis_hash')
+      }
+      if (!Number.isSafeInteger(latestSlot) || latestSlot <= 0) {
+        throw new Error('invalid_solana_latest_slot')
+      }
+      return {
+        genesisHash,
+        latestSlot,
+        syncedAt: Math.floor(Date.now() / 1000),
+      }
+    }, Math.min(this.config.cacheTtlMs, CLUSTER_HEALTH_CACHE_TTL_MS))
   }
 
   async getWalletBalances(walletAddress: string): Promise<WalletBalancesResponse> {
@@ -707,15 +734,24 @@ export class IndexerService {
     })
   }
 
-  private async memoize<T>(key: string, resolver: () => Promise<T>): Promise<T> {
+  private async memoize<T>(key: string, resolver: () => Promise<T>, ttlMs = this.config.cacheTtlMs): Promise<T> {
     const cached = this.cache.get(key) as CacheEntry<T> | undefined
     if (cached && cached.expiresAt > Date.now()) return cached.value
-    const value = await resolver()
-    this.cache.set(key, {
-      value,
-      expiresAt: Date.now() + this.config.cacheTtlMs,
-    })
-    return value
+    const pending = this.inFlight.get(key) as Promise<T> | undefined
+    if (pending) return pending
+    const operation = resolver()
+      .then((value) => {
+        this.cache.set(key, {
+          value,
+          expiresAt: Date.now() + ttlMs,
+        })
+        return value
+      })
+      .finally(() => {
+        if (this.inFlight.get(key) === operation) this.inFlight.delete(key)
+      })
+    this.inFlight.set(key, operation)
+    return operation
   }
 
   private async withRpcRetry<T>(operation: () => Promise<T>, label: string): Promise<T> {

@@ -5,11 +5,11 @@
   "baseUrl": "https://si.soramitsu.io",
   "status": "blocked",
   "releaseEnabled": false,
-  "lastReviewed": "2026-06-26",
+  "lastReviewed": "2026-07-10",
   "blockers": [
     "production-deployment-evidence-missing",
     "live-production-smoke-failing",
-    "production-routing-mismatch"
+    "production-mainnet-identity-config-mismatch"
   ],
   "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production",
   "dockerBuildCommand": "docker build -t solswap-indexer:release .",

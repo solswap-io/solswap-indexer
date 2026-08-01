@@ -25,11 +25,19 @@ This service is the Solana/Solswap read-only indexer backing `https://si.soramit
 - SI is read-only. Transaction simulation and broadcast must use wallet-configured
   Solana RPC endpoints, not SI.
 
-## Required Routing Fix
+## Current Production Identity/Configuration Blocker
 
-`https://si.soramitsu.io` must route to this service. If the health payload
-contains TON-only fields such as `lastMasterSeqno`, or the OpenAPI title is
-`TONSWAP Indexer API`, the host is misrouted.
+Live evidence reviewed on 2026-07-10 confirms that `https://si.soramitsu.io`
+serves the Solana/Solswap indexer rather than the TON indexer. Production is
+still blocked by `production-mainnet-identity-config-mismatch`: the health
+payload advertises `https://api.testnet.solana.com`, omits `serviceId`,
+`ecosystem`, `chainId`, and `network`, and
+`GET /api/indexer/v1/service-info` returns 404. Deploy this repository's current
+mainnet identity contract before setting `releaseEnabled` to `true`.
+
+The smoke check must continue to reject a future routing regression. A health
+payload containing TON-only fields such as `lastMasterSeqno`, or an OpenAPI
+title of `TONSWAP Indexer API`, means the host is misrouted.
 
 Do not integrate wallets against SI until the production smoke check passes.
 
@@ -40,8 +48,13 @@ HOST=0.0.0.0
 PORT=8788
 SOLANA_RPC_ENDPOINT=https://api.mainnet-beta.solana.com
 CORS_ALLOW_ORIGIN=*
+TRUSTED_PROXY_CIDRS=10.0.0.0/24
+HTTP_BODY_LIMIT_BYTES=65536
 RATE_LIMIT_WINDOW_MS=60000
 RATE_LIMIT_MAX=120
+RATE_LIMIT_MAX_KEYS=20000
+RATE_LIMIT_GLOBAL_WINDOW_MS=60000
+RATE_LIMIT_GLOBAL_MAX=10000
 RPC_RETRY_ATTEMPTS=3
 RPC_RETRY_BASE_DELAY_MS=250
 LOG_LEVEL=info
@@ -49,6 +62,11 @@ LOG_LEVEL=info
 
 Configure `BATCH_AUCTION_PROGRAM_ID`, `DLMM_PROGRAM_ID`, `RFQ_PROGRAM_ID`, and
 `SS_MINT` when those Solswap analytics routes are production-ready.
+
+Treat the complete `SOLANA_RPC_ENDPOINT` as a secret-capable value. URL
+userinfo and fragments are rejected, while provider paths/query parameters are
+allowed for authenticated RPC services and therefore must never appear in
+public health payloads, startup logs, or deployment evidence.
 
 ## Container Contract
 
@@ -58,12 +76,30 @@ Build the production image from this repo root:
 docker build -t si-indexer:release .
 ```
 
-Run the image and route `https://si.soramitsu.io` to port `8788`:
+The production Compose contract requires an immutable image reference, reviewed
+mainnet RPC URL, and the exact canonical, non-overlapping CIDRs of the local TLS
+proxy. It binds only to loopback and applies a read-only filesystem, dropped
+capabilities, `no-new-privileges`, PID limits, and a no-exec tmpfs:
 
 ```sh
-docker run --rm -p 8788:8788 \
+export SOLSWAP_INDEXER_IMAGE_REPOSITORY=registry.example/solswap-indexer
+export SOLSWAP_INDEXER_IMAGE_DIGEST=<reviewed-64-hex-digest>
+export SOLSWAP_SOLANA_RPC_ENDPOINT=https://api.mainnet-beta.solana.com
+export SOLSWAP_TRUSTED_PROXY_CIDRS=172.20.0.0/24
+docker compose -f docker-compose.production.yml config
+docker compose -f docker-compose.production.yml up -d
+```
+
+For an equivalent one-container run, retain those runtime restrictions:
+
+```sh
+docker run --rm --read-only --init --user node --cap-drop ALL \
+  --security-opt no-new-privileges=true --pids-limit 128 \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+  -p 127.0.0.1:8788:8788 \
   -e SOLANA_RPC_ENDPOINT=https://api.mainnet-beta.solana.com \
   -e CORS_ALLOW_ORIGIN=* \
+  -e TRUSTED_PROXY_CIDRS=172.20.0.0/24 \
   -e RATE_LIMIT_MAX=120 \
   si-indexer:release
 ```
@@ -71,6 +107,10 @@ docker run --rm -p 8788:8788 \
 The checked-in `Dockerfile` defaults to the public read-only Solana mainnet
 configuration. Program IDs can be supplied with environment variables when the
 analytics routes are ready for production traffic.
+
+Forwarding headers are ignored unless the immediate proxy matches
+`TRUSTED_PROXY_CIDRS`. Per-client state is bounded by `RATE_LIMIT_MAX_KEYS`, and
+the global rate bucket remains effective when source identities rotate.
 
 ## Preflight
 
@@ -85,15 +125,24 @@ npm audit --omit=dev
 
 ## Smoke Checks
 
-After deployment routing is updated:
+After the mainnet identity/configuration deployment is updated:
 
 ```sh
 npm run smoke:production
 SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production
 ```
 
-The smoke check validates API identity and required wallet/OpenAPI paths. It
-must fail if SI is accidentally routed to the TON indexer.
+The smoke check validates API identity and required wallet/OpenAPI paths. The
+health handler performs live `getGenesisHash` and `getSlot` RPC calls and fails
+closed unless the observed genesis hash is the immutable Solana mainnet-beta
+hash `5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`, the slot is positive, and
+`syncedAt` is no older than 120 seconds. This binds the production claim to the
+RPC cluster instead of trusting `chainId=solana:mainnet` labels or provider
+hostnames. The smoke refuses redirects, redacts secret-like diagnostics,
+accepts only exact JSON media types, applies a 10-second request deadline, and
+caps decoded responses at 1 MiB. It must fail both the current
+testnet/missing-identity deployment and any future case where SI is accidentally
+routed to the TON indexer.
 
 Deployment evidence is tracked in
 `scripts/production-deployment-evidence.json`. Keep it blocked until the Docker
