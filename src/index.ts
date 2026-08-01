@@ -6,6 +6,7 @@ import { loadConfig, type Config } from './config'
 import { IndexerService } from './indexerService'
 import type { CandleInterval } from './models'
 import { openApiSpec } from './openapi'
+import { BoundedRateLimiter } from './rateLimit'
 
 const logger = pino({
   level: process.env.LOG_LEVEL ?? 'info',
@@ -22,6 +23,7 @@ const serviceIdentity = {
 
 type IndexerServiceApi = Pick<
   IndexerService,
+  | 'getClusterHealth'
   | 'getWalletBalances'
   | 'getWalletAssets'
   | 'getWalletState'
@@ -34,11 +36,6 @@ type IndexerServiceApi = Pick<
   | 'getMarketCandles'
   | 'getMarketOverview'
 >
-
-type RateBucket = {
-  resetAt: number
-  remaining: number
-}
 
 function normalizePublicKey(value: unknown, reply: FastifyReply): string | null {
   if (typeof value !== 'string') {
@@ -82,9 +79,36 @@ function errorBody(error: string) {
   return { error }
 }
 
+export function startupLogContext(config: Config) {
+  return { host: config.host, port: config.port }
+}
+
+export function safeErrorLogContext(error: unknown) {
+  const candidate = error && typeof error === 'object' ? (error as { name?: unknown; code?: unknown }) : {}
+  const errorName =
+    typeof candidate.name === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(candidate.name)
+      ? candidate.name
+      : 'Error'
+  const errorCode =
+    typeof candidate.code === 'string' && /^[A-Z0-9_-]{1,64}$/.test(candidate.code)
+      ? candidate.code
+      : undefined
+  return errorCode ? { errorName, errorCode } : { errorName }
+}
+
 export function buildApp(config: Config = loadConfig(), service: IndexerServiceApi = new IndexerService(config)) {
-  const app = Fastify({ logger: false })
-  const rateBuckets = new Map<string, RateBucket>()
+  const app = Fastify({
+    logger: false,
+    bodyLimit: config.httpBodyLimitBytes,
+    trustProxy: config.trustedProxyCidrs.length > 0 ? config.trustedProxyCidrs : false,
+  })
+  const rateLimiter = new BoundedRateLimiter({
+    windowMs: config.rateLimitWindowMs,
+    max: config.rateLimitMax,
+    maxKeys: config.rateLimitMaxKeys,
+    globalWindowMs: config.rateLimitGlobalWindowMs,
+    globalMax: config.rateLimitGlobalMax,
+  })
   const serviceInfo = {
     schemaVersion: 1,
     ...serviceIdentity,
@@ -131,41 +155,43 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
       return reply.status(204).send()
     }
 
-    if (config.rateLimitMax <= 0 || request.url === '/api/indexer/v1/health') return
+    if (request.url === '/api/indexer/v1/health') return
 
     const now = Date.now()
     const key = request.ip ?? 'unknown'
-    const existing = rateBuckets.get(key)
-    const bucket =
-      existing && existing.resetAt > now
-        ? existing
-        : {
-            resetAt: now + config.rateLimitWindowMs,
-            remaining: config.rateLimitMax,
-          }
+    const result = rateLimiter.check(key, now)
+    reply.header('x-ratelimit-limit', result.limit.toString())
+    reply.header('x-ratelimit-remaining', result.remaining.toString())
+    reply.header('x-ratelimit-reset', Math.ceil(result.resetAt / 1000).toString())
 
-    bucket.remaining -= 1
-    rateBuckets.set(key, bucket)
-    reply.header('x-ratelimit-limit', config.rateLimitMax.toString())
-    reply.header('x-ratelimit-remaining', Math.max(0, bucket.remaining).toString())
-    reply.header('x-ratelimit-reset', Math.ceil(bucket.resetAt / 1000).toString())
-
-    if (bucket.remaining < 0) {
-      reply.header('retry-after', Math.ceil((bucket.resetAt - now) / 1000).toString())
+    if (!result.allowed) {
+      reply.header('retry-after', Math.max(1, Math.ceil((result.resetAt - now) / 1000)).toString())
       return reply.status(429).send(errorBody('rate_limit_exceeded'))
     }
   })
 
   app.setErrorHandler((error, _request, reply) => {
-    logger.error({ error }, 'request failed')
+    const statusCode =
+      error && typeof error === 'object' && 'statusCode' in error
+        ? (error as { statusCode?: unknown }).statusCode
+        : undefined
+    if (statusCode === 413) {
+      return reply.status(413).send(errorBody('payload_too_large'))
+    }
+    if (statusCode === 415) {
+      return reply.status(415).send(errorBody('unsupported_media_type'))
+    }
+    if (statusCode === 400) {
+      return reply.status(400).send(errorBody('invalid_request'))
+    }
+    logger.error(safeErrorLogContext(error), 'request failed')
     reply.status(500).send(errorBody('internal_error'))
   })
 
   app.get('/api/indexer/v1/health', async () => ({
     ok: true,
     ...serviceIdentity,
-    rpcEndpoint: config.rpcEndpoint,
-    syncedAt: Math.floor(Date.now() / 1000),
+    ...(await service.getClusterHealth()),
   }))
 
   app.get('/api/indexer/v1/service-info', async () => serviceInfo)
@@ -307,12 +333,12 @@ async function start() {
   const app = buildApp(config, service)
 
   await app.listen({ host: config.host, port: config.port })
-  logger.info({ host: config.host, port: config.port, rpcEndpoint: config.rpcEndpoint }, 'solswap-indexer started')
+  logger.info(startupLogContext(config), 'solswap-indexer started')
 }
 
 if (require.main === module) {
   start().catch((error) => {
-    logger.error({ error }, 'solswap-indexer failed to start')
+    logger.error(safeErrorLogContext(error), 'solswap-indexer failed to start')
     process.exit(1)
   })
 }
