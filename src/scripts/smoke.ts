@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:net'
 
 import { decodeEpochState } from '../batchAuction'
-import { buildApp } from '../index'
+import { buildApp, safeErrorLogContext, startupLogContext } from '../index'
 import type { Config } from '../config'
 import { IndexerService } from '../indexerService'
+import { BoundedRateLimiter } from '../rateLimit'
+import { SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
 
 const VALID_WALLET = '11111111111111111111111111111111'
 const VALID_MINT = 'So11111111111111111111111111111111111111112'
@@ -28,7 +31,7 @@ function testConfig(overrides: Partial<Config> = {}): Config {
   return {
     host: '127.0.0.1',
     port: 0,
-    rpcEndpoint: 'http://127.0.0.1:8899',
+    rpcEndpoint: 'http://127.0.0.1:8899/private/project-id?api-key=must-not-leak',
     batchAuctionProgramId: null,
     dlmmProgramId: null,
     rfqProgramId: null,
@@ -38,8 +41,13 @@ function testConfig(overrides: Partial<Config> = {}): Config {
     marketScanLimit: 250,
     cacheTtlMs: 1,
     corsAllowOrigin: '*',
+    trustedProxyCidrs: [],
+    httpBodyLimitBytes: 64 * 1024,
     rateLimitWindowMs: 60_000,
     rateLimitMax: 100,
+    rateLimitMaxKeys: 20_000,
+    rateLimitGlobalWindowMs: 60_000,
+    rateLimitGlobalMax: 10_000,
     rpcRetryAttempts: 3,
     rpcRetryBaseDelayMs: 0,
     ...overrides,
@@ -48,6 +56,13 @@ function testConfig(overrides: Partial<Config> = {}): Config {
 
 function fakeService() {
   return {
+    async getClusterHealth() {
+      return {
+        genesisHash: SOLANA_MAINNET_GENESIS_HASH,
+        latestSlot: 123,
+        syncedAt: Math.floor(Date.now() / 1000),
+      }
+    },
     async getWalletBalances(wallet: string) {
       return {
         wallet,
@@ -196,7 +211,20 @@ function fakeService() {
 }
 
 async function testWalletRoutes() {
-  const app = buildApp(testConfig(), fakeService())
+  const config = testConfig()
+  const app = buildApp(config, fakeService())
+
+  const startupMetadata = startupLogContext(config)
+  assert.deepEqual(startupMetadata, { host: '127.0.0.1', port: 0 })
+  assert.equal(JSON.stringify(startupMetadata).includes('must-not-leak'), false)
+  const startupFailureMetadata = safeErrorLogContext(
+    Object.assign(new Error('failed at https://rpc.example.org/private?api-key=must-not-leak'), {
+      name: 'https://rpc.example.org/private?api-key=must-not-leak',
+      code: 'SECRET?must-not-leak',
+    }),
+  )
+  assert.deepEqual(startupFailureMetadata, { errorName: 'Error' })
+  assert.equal(JSON.stringify(startupFailureMetadata).includes('must-not-leak'), false)
 
   const health = await app.inject({ method: 'GET', url: '/api/indexer/v1/health' })
   assert.equal(health.statusCode, 200)
@@ -205,6 +233,11 @@ async function testWalletRoutes() {
   assert.equal(health.json().ecosystem, 'solana')
   assert.equal(health.json().chainId, 'solana:mainnet')
   assert.equal(health.json().network, 'mainnet')
+  assert.equal(health.json().genesisHash, SOLANA_MAINNET_GENESIS_HASH)
+  assert.equal(health.json().latestSlot, 123)
+  assert.equal(Number.isSafeInteger(health.json().syncedAt), true)
+  assert.equal('rpcEndpoint' in health.json(), false)
+  assert.equal(health.body.includes('must-not-leak'), false)
 
   const balances = await app.inject({ method: 'GET', url: `/api/indexer/v1/accounts/${VALID_WALLET}/balances` })
   assert.equal(balances.statusCode, 200)
@@ -295,6 +328,15 @@ async function testNegativeRoutes() {
   assert.equal(tooManyMints.statusCode, 400)
   assert.equal(tooManyMints.json().error, 'invalid_mints')
 
+  const oversizedBody = await app.inject({
+    method: 'POST',
+    url: '/api/indexer/v1/tokens/metadata',
+    headers: { 'content-type': 'application/json' },
+    payload: JSON.stringify({ mints: [VALID_MINT], padding: 'x'.repeat(70 * 1024) }),
+  })
+  assert.equal(oversizedBody.statusCode, 413)
+  assert.equal(oversizedBody.json().error, 'payload_too_large')
+
   await app.close()
 }
 
@@ -306,6 +348,67 @@ async function testRateLimit() {
   assert.equal(second.statusCode, 429)
   assert.equal(second.json().error, 'rate_limit_exceeded')
   await app.close()
+
+  const spoofSafe = buildApp(testConfig({ rateLimitMax: 1 }), fakeService())
+  const spoofFirst = await spoofSafe.inject({
+    method: 'GET',
+    url: `/api/indexer/v1/accounts/${VALID_WALLET}/state`,
+    remoteAddress: '203.0.113.10',
+    headers: { 'x-forwarded-for': '198.51.100.1' },
+  })
+  assert.equal(spoofFirst.statusCode, 200)
+  const spoofSecond = await spoofSafe.inject({
+    method: 'GET',
+    url: `/api/indexer/v1/accounts/${VALID_WALLET}/state`,
+    remoteAddress: '203.0.113.10',
+    headers: { 'x-forwarded-for': '198.51.100.2' },
+  })
+  assert.equal(spoofSecond.statusCode, 429)
+  await spoofSafe.close()
+
+  const trustedProxy = buildApp(
+    testConfig({ rateLimitMax: 1, trustedProxyCidrs: ['127.0.0.1'] }),
+    fakeService(),
+  )
+  const forwardedFirst = await trustedProxy.inject({
+    method: 'GET',
+    url: `/api/indexer/v1/accounts/${VALID_WALLET}/state`,
+    remoteAddress: '127.0.0.1',
+    headers: { 'x-forwarded-for': '198.51.100.1' },
+  })
+  const forwardedSecond = await trustedProxy.inject({
+    method: 'GET',
+    url: `/api/indexer/v1/accounts/${VALID_WALLET}/state`,
+    remoteAddress: '127.0.0.1',
+    headers: { 'x-forwarded-for': '198.51.100.2' },
+  })
+  assert.equal(forwardedFirst.statusCode, 200)
+  assert.equal(forwardedSecond.statusCode, 200)
+  await trustedProxy.close()
+
+  const bounded = new BoundedRateLimiter({
+    windowMs: 1000,
+    max: 100,
+    maxKeys: 2,
+    globalWindowMs: 1000,
+    globalMax: 100,
+  })
+  assert.equal(bounded.check('a', 1).allowed, true)
+  assert.equal(bounded.check('b', 1).allowed, true)
+  assert.equal(bounded.check('c', 1).scope, 'capacity')
+  assert.equal(bounded.trackedKeyCount, 2)
+
+  const global = new BoundedRateLimiter({
+    windowMs: 1000,
+    max: 100,
+    maxKeys: 10,
+    globalWindowMs: 1000,
+    globalMax: 2,
+  })
+  assert.equal(global.check('a', 1).allowed, true)
+  assert.equal(global.check('b', 1).allowed, true)
+  assert.equal(global.check('c', 1).scope, 'global')
+  assert.equal(global.trackedKeyCount, 2)
 }
 
 async function testRpcRetry() {
@@ -328,12 +431,99 @@ async function testRpcRetry() {
   assert.equal(attempts, 3)
 }
 
+async function testClusterIdentityAndCoalescing() {
+  const service = new IndexerService(testConfig({ cacheTtlMs: 60_000 }))
+  let genesisCalls = 0
+  let slotCalls = 0
+  let releaseGenesis!: () => void
+  const genesisReleased = new Promise<void>((resolve) => {
+    releaseGenesis = resolve
+  })
+  ;(service as any).connection = {
+    async getGenesisHash() {
+      genesisCalls += 1
+      await genesisReleased
+      return SOLANA_MAINNET_GENESIS_HASH
+    },
+    async getSlot() {
+      slotCalls += 1
+      return 123
+    },
+  }
+
+  const first = service.getClusterHealth()
+  const second = service.getClusterHealth()
+  releaseGenesis()
+  const [firstResult, secondResult] = await Promise.all([first, second])
+  assert.deepEqual(firstResult, secondResult)
+  assert.equal(firstResult.genesisHash, SOLANA_MAINNET_GENESIS_HASH)
+  assert.equal(firstResult.latestSlot, 123)
+  assert.equal(genesisCalls, 1)
+  assert.equal(slotCalls, 1)
+
+  const originalDateNow = Date.now
+  const firstObservedAt = originalDateNow()
+  Date.now = () => firstObservedAt + 5_001
+  try {
+    await service.getClusterHealth()
+  } finally {
+    Date.now = originalDateNow
+  }
+  assert.equal(genesisCalls, 2, 'cluster identity cache must never outlive the five-second health cap')
+  assert.equal(slotCalls, 2, 'cluster liveness cache must never outlive the five-second health cap')
+
+  const wrongCluster = new IndexerService(testConfig())
+  ;(wrongCluster as any).connection = {
+    async getGenesisHash() {
+      return 'GH7ome3EiwEr7tu9JuTh2dpYWBJK3z69Xm1ZE3MEE6JC'
+    },
+    async getSlot() {
+      return 123
+    },
+  }
+  await assert.rejects(() => wrongCluster.getClusterHealth(), /unexpected_solana_genesis_hash/)
+
+  const invalidSlot = new IndexerService(testConfig())
+  ;(invalidSlot as any).connection = {
+    async getGenesisHash() {
+      return SOLANA_MAINNET_GENESIS_HASH
+    },
+    async getSlot() {
+      return 0
+    },
+  }
+  await assert.rejects(() => invalidSlot.getClusterHealth(), /invalid_solana_latest_slot/)
+}
+
+async function testOccupiedPortFailsClosed() {
+  const blocker = createServer()
+  await new Promise<void>((resolve, reject) => {
+    blocker.once('error', reject)
+    blocker.listen(0, '127.0.0.1', resolve)
+  })
+  const address = blocker.address()
+  assert.ok(address && typeof address === 'object')
+
+  const app = buildApp(testConfig({ host: '127.0.0.1', port: address.port }), fakeService())
+  try {
+    await assert.rejects(
+      () => app.listen({ host: '127.0.0.1', port: address.port }),
+      (error: NodeJS.ErrnoException) => error.code === 'EADDRINUSE',
+    )
+  } finally {
+    await app.close().catch(() => undefined)
+    await new Promise<void>((resolve, reject) => blocker.close((error) => (error ? reject(error) : resolve())))
+  }
+}
+
 async function main() {
   testDecodeEpochState()
   await testWalletRoutes()
   await testNegativeRoutes()
   await testRateLimit()
   await testRpcRetry()
+  await testClusterIdentityAndCoalescing()
+  await testOccupiedPortFailsClosed()
   process.stdout.write('solswap-indexer smoke tests passed\n')
 }
 

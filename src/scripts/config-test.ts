@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict'
+
+import { loadConfig } from '../config'
+
+const controlledKeys = [
+  'HOST',
+  'PORT',
+  'SOLANA_RPC_ENDPOINT',
+  'BATCH_AUCTION_PROGRAM_ID',
+  'DLMM_PROGRAM_ID',
+  'RFQ_PROGRAM_ID',
+  'SS_MINT',
+  'QUOTE_USD_RATE',
+  'ACCOUNT_SCAN_LIMIT',
+  'MARKET_SCAN_LIMIT',
+  'CACHE_TTL_MS',
+  'CORS_ALLOW_ORIGIN',
+  'TRUSTED_PROXY_CIDRS',
+  'HTTP_BODY_LIMIT_BYTES',
+  'RATE_LIMIT_WINDOW_MS',
+  'RATE_LIMIT_MAX',
+  'RATE_LIMIT_MAX_KEYS',
+  'RATE_LIMIT_GLOBAL_WINDOW_MS',
+  'RATE_LIMIT_GLOBAL_MAX',
+  'RPC_RETRY_ATTEMPTS',
+  'RPC_RETRY_BASE_DELAY_MS',
+] as const
+
+function withCleanConfigEnv<T>(overrides: Record<string, string>, callback: () => T): T {
+  const previous = new Map<string, string | undefined>()
+  for (const key of controlledKeys) {
+    previous.set(key, process.env[key])
+    delete process.env[key]
+  }
+  for (const [key, value] of Object.entries(overrides)) process.env[key] = value
+  try {
+    return callback()
+  } finally {
+    for (const key of controlledKeys) {
+      const value = previous.get(key)
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}
+
+function expectConfigFailure(overrides: Record<string, string>, expected: RegExp) {
+  assert.throws(() => withCleanConfigEnv(overrides, loadConfig), expected)
+}
+
+const defaults = withCleanConfigEnv({}, loadConfig)
+assert.equal(defaults.port, 8788)
+assert.equal(defaults.rpcEndpoint, 'https://api.mainnet-beta.solana.com/')
+assert.equal(defaults.accountScanLimit, 150)
+assert.equal(defaults.batchAuctionProgramId, null)
+
+const validKey = '11111111111111111111111111111111'
+const valid = withCleanConfigEnv(
+  {
+    HOST: ' 127.0.0.1 ',
+    PORT: '18888',
+    SOLANA_RPC_ENDPOINT: 'https://mainnet-rpc.example.org/rpc?project=public-id',
+    BATCH_AUCTION_PROGRAM_ID: validKey,
+    DLMM_PROGRAM_ID: validKey,
+    RFQ_PROGRAM_ID: validKey,
+    SS_MINT: validKey,
+    QUOTE_USD_RATE: '1.25',
+    ACCOUNT_SCAN_LIMIT: '200',
+    MARKET_SCAN_LIMIT: '300',
+    CACHE_TTL_MS: '0',
+    RATE_LIMIT_WINDOW_MS: '1000',
+    RATE_LIMIT_MAX: '50',
+    RATE_LIMIT_MAX_KEYS: '500',
+    RATE_LIMIT_GLOBAL_WINDOW_MS: '2000',
+    RATE_LIMIT_GLOBAL_MAX: '1000',
+    TRUSTED_PROXY_CIDRS: '10.0.0.0/8,2001:db8::/32',
+    HTTP_BODY_LIMIT_BYTES: '32768',
+    RPC_RETRY_ATTEMPTS: '5',
+    RPC_RETRY_BASE_DELAY_MS: '0',
+  },
+  loadConfig,
+)
+assert.equal(valid.host, '127.0.0.1')
+assert.equal(valid.port, 18888)
+assert.equal(valid.quoteUsdRate, 1.25)
+assert.equal(valid.cacheTtlMs, 0)
+assert.equal(valid.batchAuctionProgramId?.toBase58(), validKey)
+assert.deepEqual(valid.trustedProxyCidrs, ['10.0.0.0/8', '2001:db8::/32'])
+assert.equal(valid.httpBodyLimitBytes, 32768)
+
+for (const [overrides, expected] of [
+  [{ PORT: '8788oops' }, /PORT must be an integer/],
+  [{ PORT: '' }, /PORT must be an integer/],
+  [{ PORT: '1.5' }, /PORT must be an integer/],
+  [{ PORT: '08788' }, /PORT must be an integer/],
+  [{ PORT: '-0' }, /PORT must be an integer/],
+  [{ PORT: '0' }, /PORT must be an integer/],
+  [{ PORT: '65536' }, /PORT must be an integer/],
+  [{ PORT: '9007199254740993' }, /PORT must be an integer/],
+  [{ QUOTE_USD_RATE: '1usd' }, /QUOTE_USD_RATE must be a finite number/],
+  [{ QUOTE_USD_RATE: '0x10' }, /QUOTE_USD_RATE must be a finite number in decimal notation/],
+  [{ QUOTE_USD_RATE: '1e3' }, /QUOTE_USD_RATE must be a finite number in decimal notation/],
+  [{ QUOTE_USD_RATE: '01' }, /QUOTE_USD_RATE must be a finite number in decimal notation/],
+  [{ QUOTE_USD_RATE: '' }, /QUOTE_USD_RATE must be a finite number/],
+  [{ QUOTE_USD_RATE: '0' }, /QUOTE_USD_RATE must be a finite number/],
+  [{ QUOTE_USD_RATE: '-1' }, /QUOTE_USD_RATE must be a finite number/],
+  [{ ACCOUNT_SCAN_LIMIT: '0' }, /ACCOUNT_SCAN_LIMIT must be an integer/],
+  [{ MARKET_SCAN_LIMIT: '-1' }, /MARKET_SCAN_LIMIT must be an integer/],
+  [{ CACHE_TTL_MS: '-1' }, /CACHE_TTL_MS must be an integer/],
+  [{ RATE_LIMIT_WINDOW_MS: '0' }, /RATE_LIMIT_WINDOW_MS must be an integer/],
+  [{ RATE_LIMIT_MAX: '0' }, /RATE_LIMIT_MAX must be an integer/],
+  [{ RATE_LIMIT_MAX_KEYS: '0' }, /RATE_LIMIT_MAX_KEYS must be an integer/],
+  [{ RATE_LIMIT_GLOBAL_WINDOW_MS: '0' }, /RATE_LIMIT_GLOBAL_WINDOW_MS must be an integer/],
+  [{ RATE_LIMIT_GLOBAL_MAX: '0' }, /RATE_LIMIT_GLOBAL_MAX must be an integer/],
+  [{ HTTP_BODY_LIMIT_BYTES: '1023' }, /HTTP_BODY_LIMIT_BYTES must be an integer/],
+  [{ RPC_RETRY_ATTEMPTS: '0' }, /RPC_RETRY_ATTEMPTS must be an integer/],
+  [{ RPC_RETRY_BASE_DELAY_MS: '-1' }, /RPC_RETRY_BASE_DELAY_MS must be an integer/],
+] as Array<[Record<string, string>, RegExp]>) {
+  expectConfigFailure(overrides, expected)
+}
+
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '' }, /must be a non-empty list/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: 'not-an-ip' }, /contains invalid IP or CIDR/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.0.0.1\/33' }, /contains invalid IP or CIDR/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '2001:db8::\/129' }, /contains invalid IP or CIDR/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '0.0.0.0\/0' }, /contains an overbroad CIDR/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '::\/0' }, /contains an overbroad CIDR/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '2001:DB8::\/32' }, /contains non-canonical IP or CIDR/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '::ffff:c000:201' }, /contains non-canonical IP or CIDR/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.1.2.3\/8' }, /contains CIDR host bits/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.0.0.0\/8,10.0.0.0\/8' }, /contains duplicate entry/)
+expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.0.0.0\/8,10.1.0.0\/16' }, /contains overlapping entries/)
+
+for (const key of ['BATCH_AUCTION_PROGRAM_ID', 'DLMM_PROGRAM_ID', 'RFQ_PROGRAM_ID', 'SS_MINT']) {
+  expectConfigFailure({ [key]: 'not-a-public-key' }, new RegExp(`${key} must be a valid Solana public key`))
+}
+
+expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'not a URL' }, /must be a valid http or https URL/)
+expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'ftp://rpc.example.org' }, /must be a valid http or https URL/)
+expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'http://rpc.example.org' }, /must use HTTPS outside localhost/)
+assert.equal(
+  withCleanConfigEnv({ SOLANA_RPC_ENDPOINT: 'http://127.0.0.1:8899' }, loadConfig).rpcEndpoint,
+  'http://127.0.0.1:8899',
+)
+expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'https://operator:secret@rpc.example.org' }, /must not contain URL credentials/)
+expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'https://rpc.example.org/path#api-key' }, /must not contain a URL fragment/)
+expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'https://%6fperator:secret@rpc.example.org' }, /must not contain URL credentials/)
+assert.equal(
+  withCleanConfigEnv(
+    { SOLANA_RPC_ENDPOINT: 'https://rpc.example.org/private/project-id?api-key=sensitive-value' },
+    loadConfig,
+  ).rpcEndpoint,
+  'https://rpc.example.org/private/project-id?api-key=sensitive-value',
+)
+expectConfigFailure(
+  { SOLANA_RPC_ENDPOINT: 'https://api.testnet.solana.com' },
+  /must target Solana mainnet for the si\.soramitsu\.io service identity/,
+)
+expectConfigFailure(
+  { SOLANA_RPC_ENDPOINT: 'https://api.devnet.solana.com' },
+  /must target Solana mainnet for the si\.soramitsu\.io service identity/,
+)
+
+process.stdout.write('solswap config fail-closed tests passed\n')
