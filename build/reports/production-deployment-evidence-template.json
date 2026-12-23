@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "scope": "solswap-indexer-production-deployment-readiness",
+  "serviceId": "si.soramitsu.io",
+  "baseUrl": "https://si.soramitsu.io",
+  "status": "ready",
+  "releaseEnabled": true,
+  "lastReviewed": "TODO_YYYY_MM_DD",
+  "blockers": [],
+  "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production",
+  "dockerBuildCommand": "docker build -t solswap-indexer:release .",
+  "readyVerificationCommands": [
+    "npm run test:deployment-evidence-template",
+    "npm run generate:deployment-evidence-template -- --output build/reports/production-deployment-evidence-template.json",
+    "npm run test:deployment-evidence-audit",
+    "npm run audit:deployment-evidence -- --require-ready",
+    "docker build -t solswap-indexer:release .",
+    "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production"
+  ],
+  "requiredEvidenceFields": [
+    "commit",
+    "imageDigest",
+    "deploymentId",
+    "baseUrl",
+    "smokeCommand",
+    "deployedAt",
+    "smokePassedAt",
+    "serviceInfo",
+    "healthInfo",
+    "operator"
+  ],
+  "deploymentEvidence": [
+    {
+      "commit": "TODO_40_HEX_GIT_COMMIT",
+      "imageDigest": "sha256:TODO_64_HEX_IMAGE_DIGEST",
+      "deploymentId": "TODO_PRODUCTION_DEPLOYMENT_ID",
+      "baseUrl": "https://si.soramitsu.io",
+      "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production",
+      "deployedAt": "TODO_UTC_DEPLOYED_AT_SECONDS",
+      "smokePassedAt": "TODO_UTC_SMOKE_TIMESTAMP_SECONDS",
+      "serviceInfo": {
+        "schemaVersion": 1,
+        "serviceId": "si.soramitsu.io",
+        "ecosystem": "solana",
+        "chainId": "solana:mainnet",
+        "network": "mainnet",
+        "publicBaseUrl": "https://si.soramitsu.io",
+        "readOnly": true,
+        "endpoints": {
+          "openapi": "/api/indexer/v1/openapi.json"
+        }
+      },
+      "healthInfo": {
+        "ok": true,
+        "serviceId": "si.soramitsu.io",
+        "ecosystem": "solana",
+        "chainId": "solana:mainnet",
+        "network": "mainnet",
+        "genesisHash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+        "latestSlot": "TODO_POSITIVE_LATEST_SLOT",
+        "syncedAt": "TODO_UNIX_TIMESTAMP_SECONDS"
+      },
+      "operator": "TODO_RELEASE_OPERATOR"
+    }
+  ]
+}

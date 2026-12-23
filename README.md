@@ -48,12 +48,29 @@ SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production
 ```
 
 The smoke check verifies that the target host serves the Solswap API contract,
-not another indexer service.
+not another indexer service. SI health performs live `getGenesisHash` and
+`getSlot` RPC calls and only reports healthy for the immutable Solana
+mainnet-beta genesis hash, a positive slot, and a fresh `syncedAt`; a testnet RPC
+cannot become production merely by changing labels. Requests refuse redirects,
+redact secret-like diagnostics, time out after 10 seconds, and reject decoded
+response bodies above 1 MiB. The bounded diagnostic overrides are
+`SOLSWAP_INDEXER_SMOKE_TIMEOUT_MS`,
+`SOLSWAP_INDEXER_SMOKE_MAX_RESPONSE_BYTES`, and
+`SOLSWAP_INDEXER_SMOKE_MAX_HEALTH_AGE_SEC` (hard maxima: 60 seconds, 5 MiB, and
+one hour).
 
 For `https://si.soramitsu.io` production deployment guidance, see
 `docs/si-production.md`.
 
 ## Configuration
+
+Explicit numeric, Solana public-key, and RPC endpoint values are validated
+fail-closed. Invalid values abort startup with the affected variable named in
+the diagnostic instead of silently using a default. The public SI identity is
+mainnet-only, so the known Solana devnet and testnet RPC endpoints are rejected.
+RPC URL userinfo and fragments are rejected. Provider-specific paths and query
+parameters may contain credentials, so the configured RPC URL is never returned
+by public health responses or written to startup logs.
 Environment variables:
 - `PORT` (default: `8788`)
 - `HOST` (default: `0.0.0.0`)
@@ -67,8 +84,13 @@ Environment variables:
 - `MARKET_SCAN_LIMIT` (default: `250`)
 - `CACHE_TTL_MS` (default: `15000`)
 - `CORS_ALLOW_ORIGIN` (default: `*`)
+- `TRUSTED_PROXY_CIDRS` (optional canonical, non-overlapping proxy IP/CIDR list)
+- `HTTP_BODY_LIMIT_BYTES` (default: `65536`)
 - `RATE_LIMIT_WINDOW_MS` (default: `60000`)
 - `RATE_LIMIT_MAX` (default: `120`)
+- `RATE_LIMIT_MAX_KEYS` (default: `20000`)
+- `RATE_LIMIT_GLOBAL_WINDOW_MS` (default: `60000`)
+- `RATE_LIMIT_GLOBAL_MAX` (default: `10000`)
 - `RPC_RETRY_ATTEMPTS` (default: `3`)
 - `RPC_RETRY_BASE_DELAY_MS` (default: `250`)
 
@@ -104,6 +126,13 @@ transfer-hook extra-account resolution before constructing Token-2022 sends.
   display helpers and must not be used for accounting.
 - Solana RPC reads use bounded retry with exponential backoff for transient
   timeout, 429, and 5xx-style failures.
+- Forwarded client addresses are honored only from explicitly trusted proxy
+  CIDRs; `docker-compose.production.yml` publishes the hardened runtime on
+  loopback only.
 - Wallet swap history is inferred from parsed token balance deltas for transactions routed through configured Batch/DLMM/RFQ program IDs.
 - Market candles and overview are currently implemented for Batch markets using vault deltas and epoch state.
 - USD values are derived from `QUOTE_USD_RATE`; when SS is the quote asset, the default is `1`.
+
+## Local executable-line coverage
+
+Run `npm run test:coverage` to execute all local test programs with Istanbul counters placed in the original TypeScript AST. The 80% gate includes every production module under `src/`, including operational scripts, with unloaded modules seeded at zero. Test programs (`src/scripts/*-test.ts` and `src/scripts/smoke.ts`), type-only declarations, dependencies and generated output are excluded from executable lines. Full line and branch reports, source inventory and SHA-256 hashes are saved in `coverage/`.
