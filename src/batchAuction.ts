@@ -62,14 +62,15 @@ export type BatchEpochState = {
 }
 
 export function decodeEpochState(data: Uint8Array): BatchEpochState {
-  if (data.length < 90) throw new Error('invalid_epoch_state')
+  if (data.length < 98) throw new Error('invalid_epoch_state')
   return {
     epoch: readU64LE(data, 34),
     cleared: (data[42] ?? 0) !== 0,
     priceQ64_64: readU128LE(data, 50),
-    totalTokenSupply: readU64LE(data, 66),
-    totalTokenDemand: readU64LE(data, 74),
-    totalTokenCleared: readU64LE(data, 82),
+    // 66 holds the observed price deviation.
+    totalTokenSupply: readU64LE(data, 74),
+    totalTokenDemand: readU64LE(data, 82),
+    totalTokenCleared: readU64LE(data, 90),
   }
 }
 
@@ -86,10 +87,11 @@ export type BatchIntent = {
   filledIn: bigint
   amountOut: bigint
   refundIn: bigint
+  feeXor: bigint
 }
 
 export function decodeIntent(data: Uint8Array): BatchIntent {
-  if (data.length < 156) throw new Error('invalid_intent')
+  if (data.length < 164) throw new Error('invalid_intent')
   return {
     epoch: readU64LE(data, 66),
     side: data[74] ?? 0,
@@ -103,6 +105,7 @@ export function decodeIntent(data: Uint8Array): BatchIntent {
     filledIn: readU64LE(data, 132),
     amountOut: readU64LE(data, 140),
     refundIn: readU64LE(data, 148),
+    feeXor: readU64LE(data, 156),
   }
 }
 

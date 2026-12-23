@@ -46,7 +46,7 @@ function marketBytes() {
   return data
 }
 function intentBytes(side: number, cancelled = false, epoch = 3n) {
-  const data = Buffer.alloc(156)
+  const data = Buffer.alloc(164)
   data.writeBigUInt64LE(epoch, 66); data[74] = side; data.writeBigUInt64LE(100n, 82)
   data.writeUInt16LE(25, 90); data.writeBigUInt64LE(90n, 92); data[108] = 1; data[109] = Number(cancelled)
   data.writeBigUInt64LE(2n, 124); data.writeBigUInt64LE(80n, 132); data.writeBigUInt64LE(160n, 140); data.writeBigUInt64LE(20n, 148)
@@ -88,8 +88,8 @@ test('candles open at the earliest trade and close at the latest despite RPC ord
   const earliest = transaction('earliest', 60, -1, 3)
   const failed = transaction('failed', 100, -10, 100); failed.meta.err = { failure: true }
   const undated = transaction('undated', 30, -10, 100); undated.blockTime = null
-  const epoch = Buffer.alloc(90); epoch.writeBigUInt64LE(3n, 34); epoch[42] = 1
-  epoch.writeBigUInt64LE(5n, 58); epoch.writeBigUInt64LE(10n, 66); epoch.writeBigUInt64LE(30n, 74); epoch.writeBigUInt64LE(8n, 82)
+  const epoch = Buffer.alloc(98); epoch.writeBigUInt64LE(3n, 34); epoch[42] = 1
+  epoch.writeBigUInt64LE(5n, 58); epoch.writeBigUInt64LE(77n, 66); epoch.writeBigUInt64LE(10n, 74); epoch.writeBigUInt64LE(30n, 82); epoch.writeBigUInt64LE(8n, 90)
   const value = service({ ...transactionsRpc([latest, failed, earliest, undated, transaction('zero', 0, -1, 1)]),
     getAccountInfo: async (address: PublicKey) => ({ data: address.equals(market) ? marketBytes() : epoch }), getSlot: async () => 130 })
   const result = await value.getMarketCandles(market.toBase58(), '1h', 10)
@@ -196,8 +196,8 @@ test('transient RPC failures retry and a failed result is never cached', async (
 
 test('batch binary decoding enforces lengths, little-endian fields and deterministic PDA epoch separation', () => {
   assert.throws(() => decodeMarketConfig(Buffer.alloc(347)), /invalid_market_config/)
-  assert.throws(() => decodeEpochState(Buffer.alloc(89)), /invalid_epoch_state/)
-  assert.throws(() => decodeIntent(Buffer.alloc(155)), /invalid_intent/)
+  assert.throws(() => decodeEpochState(Buffer.alloc(97)), /invalid_epoch_state/)
+  assert.throws(() => decodeIntent(Buffer.alloc(163)), /invalid_intent/)
   assert.equal(decodeMarketConfig(marketBytes()).mintToken.toBase58(), asset.toBase58())
   assert.equal(decodeIntent(intentBytes(0)).maxDeviationBps, 25)
   assert.equal(currentEpochForSlot(130n, 100n, 10n), 3n)
@@ -281,4 +281,42 @@ test('wallet keeps separate accounts for a mint, including a frozen account and 
   assert.equal(balances.tokens.length, 6)
   assert.equal(balances.tokens.filter(t => t.isNative).length, 2)
   assert.equal(balances.tokens.filter(t => t.state === 'frozen').length, 2)
+})
+
+test('batch accounts decode exactly as the Solana program lays them out', () => {
+  // The values the program itself reads from these bytes, taken from
+  // tests/fixtures/client_abi.json in the solswap repository.
+  const pattern = (length: number) => Uint8Array.from({ length }, (_, i) => (i % 251) + 1)
+  const market = decodeMarketConfig(pattern(352))
+  assert.equal(market.mintToken.toBase58(), 'Cmn8RVNLZAtyq51B31RXDrrS24DYphEftzDCX4FzPLM')
+  assert.equal(market.mintXor.toBase58(), '3NBEi4PhG6g9Sj5F8bSpqEZGF6nf6rfUYxKD4gVRu3ey')
+  assert.equal(market.vaultToken.toBase58(), '5XahHhJ2BeBPud5V69tE9FFg4BX6etdiS1eCvqvbohyb')
+  assert.equal(market.vaultXor.toBase58(), '7gz9sLCM7BgeNX5j3iKdTFx5sGFYCvbxK4yCo1MmiNJD')
+  assert.equal(market.auctionDurationSlots, 5859270312931904330n)
+  assert.equal(market.scheduleStartSlot, 6437991695636517714n)
+
+  assert.deepEqual(decodeEpochState(pattern(98)), {
+    epoch: 3038003572246914083n,
+    cleared: true,
+    priceQ64_64: 88067850102460183031528354763079234611n,
+    totalTokenSupply: 5931610485769981003n,
+    totalTokenDemand: 6510331868474594387n,
+    totalTokenCleared: 7089053251179207771n,
+  })
+
+  assert.deepEqual(decodeIntent(pattern(164)), {
+    epoch: 5352889103065367619n,
+    side: 75,
+    amountIn: 6510331868474594387n,
+    maxDeviationBps: 23643,
+    minOut: 7233733596855361117n,
+    cleared: true,
+    cancelled: true,
+    claimed: true,
+    priceQ64_64: 176140933305526608869107664921889830517n,
+    filledIn: 10127340510378428037n,
+    amountOut: 10706061893083041421n,
+    refundIn: 11284783275787654805n,
+    feeXor: 11863504658492268189n,
+  })
 })

@@ -12,12 +12,12 @@ const VALID_WALLET = '11111111111111111111111111111111'
 const VALID_MINT = 'So11111111111111111111111111111111111111112'
 
 function testDecodeEpochState() {
-  const data = new Uint8Array(90)
+  const data = new Uint8Array(98)
   new DataView(data.buffer).setBigUint64(34, 7n, true)
   data[42] = 1
-  new DataView(data.buffer).setBigUint64(66, 12n, true)
-  new DataView(data.buffer).setBigUint64(74, 24n, true)
-  new DataView(data.buffer).setBigUint64(82, 8n, true)
+  new DataView(data.buffer).setBigUint64(74, 12n, true)
+  new DataView(data.buffer).setBigUint64(82, 24n, true)
+  new DataView(data.buffer).setBigUint64(90, 8n, true)
 
   const decoded = decodeEpochState(data)
   assert.equal(decoded.epoch, 7n)
