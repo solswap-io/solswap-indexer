@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 dist/
+build/
 coverage/
 
 # Local runtime and deployment artifacts
