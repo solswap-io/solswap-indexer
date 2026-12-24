@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
+import { resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
+import { SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
 import { runProductionSmoke } from './production-smoke'
 
 type Route = {
   status?: number
   contentType?: string
+  headers?: Record<string, string>
+  delayMs?: number
   body: unknown
 }
 
@@ -29,8 +34,9 @@ const validRoutes = (): Routes => ({
       ecosystem: 'solana',
       chainId: 'solana:mainnet',
       network: 'mainnet',
-      rpcEndpoint: 'http://127.0.0.1:8899',
-      syncedAt: 1,
+      genesisHash: SOLANA_MAINNET_GENESIS_HASH,
+      latestSlot: 123,
+      syncedAt: Math.floor(Date.now() / 1000),
     },
   },
   '/api/indexer/v1/service-info': {
@@ -67,9 +73,15 @@ const withServer = async (routes: Routes, run: (baseUrl: string) => Promise<void
       return
     }
 
-    response.statusCode = route.status ?? 200
-    response.setHeader('content-type', route.contentType ?? 'application/json')
-    response.end(typeof route.body === 'string' ? route.body : JSON.stringify(route.body))
+    const send = () => {
+      if (response.destroyed) return
+      response.statusCode = route.status ?? 200
+      response.setHeader('content-type', route.contentType ?? 'application/json')
+      for (const [name, value] of Object.entries(route.headers ?? {})) response.setHeader(name, value)
+      response.end(typeof route.body === 'string' ? route.body : JSON.stringify(route.body))
+    }
+    if (route.delayMs) setTimeout(send, route.delayMs)
+    else send()
   })
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -77,22 +89,157 @@ const withServer = async (routes: Routes, run: (baseUrl: string) => Promise<void
   try {
     await run(`http://127.0.0.1:${address.port}`)
   } finally {
+    server.closeAllConnections()
     await new Promise<void>((resolve, reject) => {
       server.close((error) => error ? reject(error) : resolve())
     })
   }
 }
 
-const assertSmokeRejects = async (routes: Routes, expected: RegExp) => {
+const assertSmokeRejects = async (
+  routes: Routes,
+  expected: RegExp,
+  options: Parameters<typeof runProductionSmoke>[1] = {},
+) => {
   await withServer(routes, async (baseUrl) => {
-    await assert.rejects(() => runProductionSmoke(baseUrl), expected)
+    await assert.rejects(() => runProductionSmoke(baseUrl, options), expected)
   })
+}
+
+const captureSmokeFailure = async (
+  routes: Routes,
+  options: Parameters<typeof runProductionSmoke>[1] = {},
+): Promise<string> => {
+  let message = ''
+  await withServer(routes, async (baseUrl) => {
+    try {
+      await runProductionSmoke(baseUrl, options)
+      assert.fail('production smoke unexpectedly passed')
+    } catch (error) {
+      message = String(error)
+    }
+  })
+  return message
+}
+
+const assertSmokeRejectsFetchFailure = async (error: Error, expected: RegExp) => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async () => {
+    throw error
+  }) as typeof fetch
+  try {
+    await assert.rejects(() => runProductionSmoke('https://si.soramitsu.io'), expected)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+}
+
+const assertSmokeRejectsBeforeFetch = async (baseUrl: string, expected: RegExp) => {
+  const originalFetch = globalThis.fetch
+  let called = false
+  globalThis.fetch = (async () => {
+    called = true
+    throw new Error('fetch should not be called for invalid smoke URL')
+  }) as typeof fetch
+  try {
+    await assert.rejects(() => runProductionSmoke(baseUrl), expected)
+    assert.equal(called, false)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 }
 
 const main = async () => {
   await withServer(validRoutes(), async (baseUrl) => {
     await runProductionSmoke(baseUrl)
   })
+
+  await assertSmokeRejectsBeforeFetch(
+    'https://operator:secret@si.soramitsu.io',
+    /Solswap production smoke URL must not contain credentials/
+  )
+  await assertSmokeRejectsBeforeFetch(
+    'file:///tmp/solswap-indexer.json',
+    /Solswap production smoke URL must use http or https/
+  )
+  await assertSmokeRejectsBeforeFetch(
+    'https://si.soramitsu.io?token=secret#fragment',
+    /Solswap production smoke URL must not contain query strings or fragments/
+  )
+  await assertSmokeRejectsBeforeFetch(
+    'http://si.soramitsu.io',
+    /Solswap production smoke URL must use HTTPS outside localhost smoke tests/
+  )
+
+  for (const [input, forbidden] of [
+    ['https://operator:must-not-leak@si.soramitsu.io', 'operator:must-not-leak'],
+    ['https://si.soramitsu.io?token=must-not-leak#must-not-leak-fragment', 'must-not-leak'],
+  ]) {
+    const result = spawnSync(
+      resolve(process.cwd(), 'node_modules/.bin/tsx'),
+      ['src/scripts/production-smoke.ts', input],
+      { cwd: process.cwd(), encoding: 'utf8' },
+    )
+    const output = `${result.stdout}${result.stderr}`
+    assert.notEqual(result.status, 0)
+    assert.match(output, /solswap production smoke failed for https:\/\/si\.soramitsu\.io\//)
+    assert.doesNotMatch(output, new RegExp(forbidden.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  }
+
+  const redirect = validRoutes()
+  redirect['/api/indexer/v1/health'] = {
+    status: 307,
+    headers: { location: '/redirect-target?secret=must-not-leak' },
+    body: 'redirecting',
+  }
+  redirect['/redirect-target'] = validRoutes()['/api/indexer/v1/health']
+  await assertSmokeRejects(
+    redirect,
+    /refused redirect HTTP 307; production smoke redirects are forbidden/,
+  )
+
+  const slowHealth = validRoutes()
+  slowHealth['/api/indexer/v1/health'].delayMs = 200
+  await assertSmokeRejects(
+    slowHealth,
+    /request .*timed out after 25ms.*Production routing must serve the Solswap indexer contract/,
+    { timeoutMs: 25 },
+  )
+
+  const startedAt = Date.now()
+  await assert.rejects(
+    () => runProductionSmoke('https://si.soramitsu.io', {
+      timeoutMs: 25,
+      fetchImpl: async () => new Promise<Response>(() => undefined),
+    }),
+    /timed out after 25ms/,
+  )
+  assert.ok(Date.now() - startedAt < 500, 'a non-cooperative fetch must still be deadline-bounded')
+
+  const oversizedHealth = validRoutes()
+  oversizedHealth['/api/indexer/v1/health'].body = {
+    ...(oversizedHealth['/api/indexer/v1/health'].body as Record<string, unknown>),
+    padding: 'x'.repeat(512),
+  }
+  await assertSmokeRejects(
+    oversizedHealth,
+    /response exceeded the 128-byte limit/,
+    { maxResponseBytes: 128 },
+  )
+
+  for (const contentType of [
+    'text/application/json',
+    'application/jsonp',
+    'application/json, text/html',
+  ]) {
+    const misleadingContentType = validRoutes()
+    misleadingContentType['/api/indexer/v1/health'].contentType = contentType
+    await assertSmokeRejects(misleadingContentType, /did not return JSON\. Content-Type:/)
+  }
+
+  const structuredJson = validRoutes()
+  structuredJson['/api/indexer/v1/health'].contentType = 'application/health+json; charset="utf-8"'
+  await withServer(structuredJson, async (baseUrl) => runProductionSmoke(baseUrl))
 
   const tonHealth = validRoutes()
   tonHealth['/api/indexer/v1/health'].body = { lastMasterSeqno: 123 }
@@ -101,6 +248,46 @@ const main = async () => {
   const genericHealth = validRoutes()
   genericHealth['/api/indexer/v1/health'].body = { status: 'ok' }
   await assertSmokeRejects(genericHealth, /SI production routing does not expose the Solswap health contract/)
+
+  const networkError = new TypeError('fetch failed', {
+    cause: Object.assign(new Error('getaddrinfo ENOTFOUND si.soramitsu.io'), {
+      code: 'ENOTFOUND',
+      syscall: 'getaddrinfo',
+      hostname: 'si.soramitsu.io',
+    }),
+  })
+  await assertSmokeRejectsFetchFailure(
+    networkError,
+    /\/api\/indexer\/v1\/health request to https:\/\/si\.soramitsu\.io\/api\/indexer\/v1\/health failed: fetch failed; cause: getaddrinfo ENOTFOUND si\.soramitsu\.io; code=ENOTFOUND; syscall=getaddrinfo; hostname=si\.soramitsu\.io.*Production routing must serve the Solswap indexer contract at si\.soramitsu\.io/
+  )
+
+  const secretTransportError = new TypeError(
+    'fetch failed token=must-not-leak https://operator:password@rpc.invalid/?api-key=must-not-leak',
+  )
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async () => {
+    throw secretTransportError
+  }) as typeof fetch
+  try {
+    let message = ''
+    await runProductionSmoke('https://si.soramitsu.io').catch((error) => {
+      message = String(error)
+    })
+    assert.match(message, /token=\[REDACTED\]/)
+    assert.match(message, /api-key=\[REDACTED\]/)
+    assert.doesNotMatch(message, /must-not-leak|operator:password/)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+
+  const oldDeployedHealth = validRoutes()
+  oldDeployedHealth['/api/indexer/v1/health'].body = {
+    ok: true,
+  }
+  await assertSmokeRejects(
+    oldDeployedHealth,
+    /health serviceId must be si\.soramitsu\.io; received <missing>.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
 
   const wrongHealthIdentity = validRoutes()
   wrongHealthIdentity['/api/indexer/v1/health'].body = {
@@ -112,13 +299,64 @@ const main = async () => {
   }
   await assertSmokeRejects(wrongHealthIdentity, /health serviceId must be si\.soramitsu\.io/)
 
+  const wrongGenesis = validRoutes()
+  ;(wrongGenesis['/api/indexer/v1/health'].body as Record<string, unknown>).genesisHash =
+    'GH7ome3EiwEr7tu9JuTh2dpYWBJK3z69Xm1ZE3MEE6JC'
+  await assertSmokeRejects(
+    wrongGenesis,
+    new RegExp(`health genesisHash must be ${SOLANA_MAINNET_GENESIS_HASH}`),
+  )
+
+  const invalidLatestSlot = validRoutes()
+  ;(invalidLatestSlot['/api/indexer/v1/health'].body as Record<string, unknown>).latestSlot = 0
+  await assertSmokeRejects(invalidLatestSlot, /health latestSlot must be a positive safe integer/)
+
+  const staleHealth = validRoutes()
+  ;(staleHealth['/api/indexer/v1/health'].body as Record<string, unknown>).syncedAt =
+    Math.floor(Date.now() / 1000) - 121
+  await assertSmokeRejects(staleHealth, /health syncedAt must be within 120 seconds/)
+
+  const futureHealth = validRoutes()
+  ;(futureHealth['/api/indexer/v1/health'].body as Record<string, unknown>).syncedAt =
+    Math.floor(Date.now() / 1000) + 31
+  await assertSmokeRejects(futureHealth, /health syncedAt must be within 120 seconds/)
+
   const missingServiceInfo = validRoutes()
   delete missingServiceInfo['/api/indexer/v1/service-info']
   await assertSmokeRejects(missingServiceInfo, /deploy the current solswap-indexer image to si\.soramitsu\.io/)
 
+  const serviceInfoDeploying = validRoutes()
+  serviceInfoDeploying['/api/indexer/v1/service-info'] = {
+    status: 503,
+    contentType: 'text/plain; charset=utf-8',
+    body: 'deploy in progress',
+  }
+  await assertSmokeRejects(
+    serviceInfoDeploying,
+    /\/api\/indexer\/v1\/service-info returned HTTP 503\. Body preview: deploy in progress\..*deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
+
+  const secretErrorBody = validRoutes()
+  secretErrorBody['/api/indexer/v1/service-info'] = {
+    status: 503,
+    body: {
+      error: 'unavailable',
+      token: 'must-not-leak',
+      password: 'must-not-leak',
+      authorization: 'Bearer must-not-leak',
+    },
+  }
+  const secretBodyMessage = await captureSmokeFailure(secretErrorBody)
+  assert.match(secretBodyMessage, /"token":"\[REDACTED\]"/)
+  assert.match(secretBodyMessage, /"password":"\[REDACTED\]"/)
+  assert.doesNotMatch(secretBodyMessage, /must-not-leak/)
+
   const missingSchemaVersion = validRoutes()
   delete (missingSchemaVersion['/api/indexer/v1/service-info'].body as Record<string, unknown>).schemaVersion
-  await assertSmokeRejects(missingSchemaVersion, /service-info schemaVersion must be 1/)
+  await assertSmokeRejects(
+    missingSchemaVersion,
+    /service-info schemaVersion must be 1; received <missing>.*Production service-info must expose schemaVersion=1, serviceId=si\.soramitsu\.io.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
 
   const wrongIdentity = validRoutes()
   wrongIdentity['/api/indexer/v1/service-info'].body = {
@@ -131,26 +369,55 @@ const main = async () => {
       openapi: '/api/indexer/v1/openapi.json',
     },
   }
-  await assertSmokeRejects(wrongIdentity, /service-info serviceId must be si\.soramitsu\.io/)
+  await assertSmokeRejects(
+    wrongIdentity,
+    /service-info serviceId must be si\.soramitsu\.io; received ti\.soramitsu\.io.*Production service-info must expose schemaVersion=1, serviceId=si\.soramitsu\.io.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
 
   const wrongNetwork = validRoutes()
   wrongNetwork['/api/indexer/v1/service-info'].body = {
     ...(wrongNetwork['/api/indexer/v1/service-info'].body as Record<string, unknown>),
     network: 'testnet',
   }
-  await assertSmokeRejects(wrongNetwork, /service-info network must be mainnet/)
+  await assertSmokeRejects(
+    wrongNetwork,
+    /service-info network must be mainnet; received testnet.*Production service-info must expose schemaVersion=1, serviceId=si\.soramitsu\.io/
+  )
 
   const nonJson = validRoutes()
   nonJson['/api/indexer/v1/health'] = {
     contentType: 'text/plain; charset=utf-8',
     body: 'ok',
   }
-  await assertSmokeRejects(nonJson, /\/api\/indexer\/v1\/health did not return JSON/)
+  await assertSmokeRejects(nonJson, /\/api\/indexer\/v1\/health did not return JSON\..*Body preview: ok/)
+
+  const invalidOpenApiJson = validRoutes()
+  invalidOpenApiJson['/api/indexer/v1/openapi.json'] = {
+    contentType: 'application/json',
+    body: '{"openapi":',
+  }
+  await assertSmokeRejects(
+    invalidOpenApiJson,
+    /\/api\/indexer\/v1\/openapi\.json returned invalid JSON\. Body preview: \{"openapi":\..*Solswap OpenAPI contract/
+  )
 
   const missingOpenApiPath = validRoutes()
   const spec = missingOpenApiPath['/api/indexer/v1/openapi.json'].body as { paths: Record<string, unknown> }
   delete spec.paths['/api/indexer/v1/tokens/metadata']
-  await assertSmokeRejects(missingOpenApiPath, /OpenAPI is missing \/api\/indexer\/v1\/tokens\/metadata/)
+  await assertSmokeRejects(
+    missingOpenApiPath,
+    /OpenAPI is missing \/api\/indexer\/v1\/tokens\/metadata.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
+
+  const missingTitle = validRoutes()
+  missingTitle['/api/indexer/v1/openapi.json'].body = {
+    openapi: '3.0.3',
+    paths: openApiPaths(),
+  }
+  await assertSmokeRejects(
+    missingTitle,
+    /OpenAPI title must be Solswap Indexer API; received <missing>.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
 
   const wrongTitle = validRoutes()
   wrongTitle['/api/indexer/v1/openapi.json'].body = {
@@ -158,7 +425,10 @@ const main = async () => {
     info: { title: 'TONSWAP Indexer API' },
     paths: openApiPaths(),
   }
-  await assertSmokeRejects(wrongTitle, /OpenAPI title must be Solswap Indexer API/)
+  await assertSmokeRejects(
+    wrongTitle,
+    /OpenAPI title must be Solswap Indexer API; received TONSWAP Indexer API.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+  )
 
   process.stdout.write('solswap production smoke adversarial tests passed\n')
 }

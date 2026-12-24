@@ -117,6 +117,9 @@ const expectedHealthInfo = {
   ecosystem: 'solana',
   chainId: 'solana:mainnet',
   network: 'mainnet',
+  genesisHash: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+  latestSlot: 'TODO_POSITIVE_LATEST_SLOT',
+  syncedAt: 'TODO_UNIX_TIMESTAMP_SECONDS',
 };
 check(evidence.commit === 'TODO_40_HEX_GIT_COMMIT', 'commit placeholder mismatch');
 check(evidence.imageDigest === 'sha256:TODO_64_HEX_IMAGE_DIGEST', 'image digest placeholder mismatch');
@@ -152,6 +155,39 @@ bad_json="$tmp_dir/bad-json.json"
 printf '{' >"$bad_json"
 expect_failure "invalid manifest JSON" "must be valid JSON" bash "$GENERATOR_SCRIPT" --evidence "$bad_json"
 
+cross_service_swap="$tmp_dir/ti-manifest-substitution.json"
+cp "$DEFAULT_MANIFEST" "$cross_service_swap"
+node - "$cross_service_swap" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+Object.assign(manifest, {
+  scope: 'ton-indexer-production-deployment-readiness',
+  serviceId: 'ti.soramitsu.io',
+  baseUrl: 'https://ti.soramitsu.io',
+  blockers: [
+    'production-deployment-evidence-missing',
+    'live-production-smoke-failing',
+    'mainnet-registry-placeholders-remain',
+  ],
+  smokeCommand: 'TON_INDEXER_BASE_URL=https://ti.soramitsu.io npm run smoke:production',
+  dockerBuildCommand: 'docker build -t ton-indexer:release .',
+  readyVerificationCommands: [
+    'npm run test:deployment-evidence-template',
+    'npm run generate:deployment-evidence-template -- --output build/reports/production-deployment-evidence-template.json',
+    'npm run test:deployment-evidence-audit',
+    'npm run audit:deployment-evidence -- --require-ready',
+    'docker build -t ton-indexer:release .',
+    'TON_INDEXER_BASE_URL=https://ti.soramitsu.io npm run smoke:production',
+  ],
+});
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure \
+  "cross-service TI manifest substitution" \
+  "serviceId must be si.soramitsu.io" \
+  bash "$GENERATOR_SCRIPT" --evidence "$cross_service_swap"
+
 bad_scope="$tmp_dir/bad-scope.json"
 cp "$DEFAULT_MANIFEST" "$bad_scope"
 node - "$bad_scope" <<'NODE'
@@ -173,6 +209,21 @@ manifest.blockers.push('manual-approval-pending');
 fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
 NODE
 expect_failure "unsupported deployment evidence blocker" "unsupported deployment evidence blocker in manifest: manual-approval-pending" bash "$GENERATOR_SCRIPT" --evidence "$unsupported_blocker"
+
+stale_routing_blocker="$tmp_dir/stale-routing-blocker.json"
+cp "$DEFAULT_MANIFEST" "$stale_routing_blocker"
+node - "$stale_routing_blocker" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+manifest.blockers = manifest.blockers.map((blocker) =>
+  blocker === 'production-mainnet-identity-config-mismatch'
+    ? 'production-routing-mismatch'
+    : blocker
+);
+fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+expect_failure "stale routing blocker" "blocked deployment evidence missing production-mainnet-identity-config-mismatch" bash "$GENERATOR_SCRIPT" --evidence "$stale_routing_blocker"
 
 duplicate_blocker="$tmp_dir/duplicate-blocker.json"
 cp "$DEFAULT_MANIFEST" "$duplicate_blocker"
@@ -310,6 +361,9 @@ manifest.deploymentEvidence = [{
     ecosystem: 'solana',
     chainId: 'solana:mainnet',
     network: 'mainnet',
+    genesisHash: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+    latestSlot: 'TODO_POSITIVE_LATEST_SLOT',
+    syncedAt: 'TODO_UNIX_TIMESTAMP_SECONDS',
     adminUrl: 'https://internal.example'
   }
 }];

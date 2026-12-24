@@ -33,6 +33,7 @@ import type {
   WalletTransactionsResponse,
 } from './models'
 import type { Config } from './config'
+import { SOLANA_MAINNET_GENESIS_HASH } from './solanaIdentity'
 
 type CacheEntry<T> = {
   expiresAt: number
@@ -52,10 +53,12 @@ const INTERVAL_SECONDS: Record<CandleInterval, number> = {
 
 const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
+const CLUSTER_HEALTH_CACHE_TTL_MS = 5_000
 
 export class IndexerService {
   private readonly connection: Connection
   private readonly cache = new Map<string, CacheEntry<unknown>>()
+  private readonly inFlight = new Map<string, Promise<unknown>>()
   private readonly routePrograms: RouteConfig
   private readonly quoteMint: string | null
 
@@ -69,16 +72,58 @@ export class IndexerService {
     this.quoteMint = config.ssMint?.toBase58() ?? null
   }
 
+  async getClusterHealth(): Promise<{
+    genesisHash: string
+    latestSlot: number
+    syncedAt: number
+  }> {
+    return this.memoize('cluster-health', async () => {
+      const [genesisHash, latestSlot] = await Promise.all([
+        this.withRpcRetry(() => this.connection.getGenesisHash(), 'getGenesisHash'),
+        this.withRpcRetry(() => this.connection.getSlot('confirmed'), 'getSlot'),
+      ])
+      if (genesisHash !== SOLANA_MAINNET_GENESIS_HASH) {
+        throw new Error('unexpected_solana_genesis_hash')
+      }
+      if (!Number.isSafeInteger(latestSlot) || latestSlot <= 0) {
+        throw new Error('invalid_solana_latest_slot')
+      }
+      return {
+        genesisHash,
+        latestSlot,
+        syncedAt: Math.floor(Date.now() / 1000),
+      }
+    }, Math.min(this.config.cacheTtlMs, CLUSTER_HEALTH_CACHE_TTL_MS))
+  }
+
   async getWalletBalances(walletAddress: string): Promise<WalletBalancesResponse> {
     const wallet = new PublicKey(walletAddress)
     const cacheKey = `wallet-balances:${wallet.toBase58()}`
     return this.memoize(cacheKey, async () => {
+      // Verify the cluster before disclosing the wallet. A missing program or a
+      // malformed row must never become a cached zero in the native clients.
+      const { latestSlot } = await this.getClusterHealth()
       const [lamports, splTokens, token2022Tokens] = await Promise.all([
-        this.withRpcRetry(() => this.connection.getBalance(wallet, 'confirmed'), 'getBalance'),
-        this.loadTokenAccounts(wallet, TOKEN_PROGRAM_ID, 'spl-token'),
-        this.loadTokenAccounts(wallet, TOKEN_2022_PROGRAM_ID, 'token-2022'),
+        this.withRpcRetry(() => this.connection.getBalance(wallet, {
+          commitment: 'confirmed', minContextSlot: latestSlot,
+        }), 'getBalance'),
+        this.loadTokenAccounts(wallet, TOKEN_PROGRAM_ID, 'spl-token', latestSlot),
+        this.loadTokenAccounts(wallet, TOKEN_2022_PROGRAM_ID, 'token-2022', latestSlot),
       ])
-      const tokens = [...splTokens, ...token2022Tokens].sort((a, b) => {
+      if (!Number.isSafeInteger(lamports) || lamports < 0) throw new Error('invalid_solana_lamports')
+      const tokens = [...splTokens, ...token2022Tokens]
+      const seen = new Set<string>()
+      const definitions = new Map<string, string>()
+      for (const token of tokens) {
+        if (seen.has(token.accountAddress)) throw new Error('invalid_solana_duplicate_account')
+        seen.add(token.accountAddress)
+        const identity = `${token.programId}:${token.decimals}:${token.isNative}`
+        if (definitions.has(token.mint) && definitions.get(token.mint) !== identity) {
+          throw new Error('invalid_solana_mint_definition')
+        }
+        definitions.set(token.mint, identity)
+      }
+      tokens.sort((a, b) => {
         const byMint = a.mint.localeCompare(b.mint)
         return byMint !== 0 ? byMint : a.accountAddress.localeCompare(b.accountAddress)
       })
@@ -248,32 +293,62 @@ export class IndexerService {
     owner: PublicKey,
     programId: PublicKey,
     program: SolanaTokenProgram,
+    minSlot: number,
   ): Promise<SolanaTokenBalance[]> {
     const response = await this.withRpcRetry(
       () => this.connection.getParsedTokenAccountsByOwner(owner, { programId }, 'confirmed'),
       'getParsedTokenAccountsByOwner',
     )
+    // The SDK's parsed listing takes only a commitment, so check its context
+    // even for an empty value, before this inventory can be authoritative.
+    const slot = response.context?.slot
+    if (!Number.isSafeInteger(slot) || slot < minSlot || slot > minSlot + 64 || !Array.isArray(response.value)) {
+      throw new Error('invalid_solana_token_context')
+    }
+    const nativeMint = program === 'spl-token'
+      ? 'So11111111111111111111111111111111111111112'
+      : '9pan9bMn5HatX4EJdBwg9VgCa7Uz5HL8N1m5D3NdXejP'
     return response.value.map((entry) => {
-      const parsed = (entry.account.data as any)?.parsed?.info ?? {}
-      const tokenAmount = parsed.tokenAmount ?? {}
-      const amount = typeof tokenAmount.amount === 'string' ? tokenAmount.amount : '0'
-      const decimals = typeof tokenAmount.decimals === 'number' ? tokenAmount.decimals : 0
+      const data = entry.account.data
+      const parsed = 'parsed' in data ? data.parsed : null
+      const info = parsed?.info
+      const tokenAmount = info?.tokenAmount
+      const amount = tokenAmount?.amount
+      const decimals = tokenAmount?.decimals
+      if (entry.account.executable !== false || !entry.account.owner?.equals(programId) ||
+          parsed?.type !== 'account' || info?.owner !== owner.toBase58() ||
+          typeof info.mint !== 'string' || !this.canonicalMint(info.mint) ||
+          (info.state !== 'initialized' && info.state !== 'frozen') || typeof info.isNative !== 'boolean' ||
+          typeof amount !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(amount) || BigInt(amount) > 0xffff_ffff_ffff_ffffn ||
+          !Number.isInteger(decimals) || decimals < 0 || decimals > 255 ||
+          (info.isNative && (info.mint !== nativeMint || decimals !== 9))) {
+        throw new Error('invalid_solana_token_account')
+      }
       return {
         type: 'token',
         accountAddress: entry.pubkey.toBase58(),
-        mint: typeof parsed.mint === 'string' ? parsed.mint : '',
-        owner: typeof parsed.owner === 'string' ? parsed.owner : owner.toBase58(),
+        mint: info.mint,
+        owner: info.owner,
         program,
         programId: programId.toBase58(),
         amount,
         decimals,
         uiAmountString: this.formatIntegerAmount(amount, decimals),
-        state: typeof parsed.state === 'string' ? parsed.state : null,
-        isNative: Boolean(parsed.isNative),
-        delegatedAmount: this.parsedTokenAmount(parsed.delegatedAmount),
-        rentExemptReserve: this.parsedTokenAmount(parsed.rentExemptReserve),
+        state: info.state,
+        isNative: info.isNative,
+        delegatedAmount: this.parsedTokenAmount(info.delegatedAmount),
+        rentExemptReserve: this.parsedTokenAmount(info.rentExemptReserve),
       }
     })
+  }
+
+  private canonicalMint(value: string): boolean {
+    if (value.length < 32 || value.length > 44) return false
+    try {
+      return new PublicKey(value).toBase58() === value
+    } catch {
+      return false
+    }
   }
 
   private walletTransactionRecord(
@@ -707,15 +782,24 @@ export class IndexerService {
     })
   }
 
-  private async memoize<T>(key: string, resolver: () => Promise<T>): Promise<T> {
+  private async memoize<T>(key: string, resolver: () => Promise<T>, ttlMs = this.config.cacheTtlMs): Promise<T> {
     const cached = this.cache.get(key) as CacheEntry<T> | undefined
     if (cached && cached.expiresAt > Date.now()) return cached.value
-    const value = await resolver()
-    this.cache.set(key, {
-      value,
-      expiresAt: Date.now() + this.config.cacheTtlMs,
-    })
-    return value
+    const pending = this.inFlight.get(key) as Promise<T> | undefined
+    if (pending) return pending
+    const operation = resolver()
+      .then((value) => {
+        this.cache.set(key, {
+          value,
+          expiresAt: Date.now() + ttlMs,
+        })
+        return value
+      })
+      .finally(() => {
+        if (this.inFlight.get(key) === operation) this.inFlight.delete(key)
+      })
+    this.inFlight.set(key, operation)
+    return operation
   }
 
   private async withRpcRetry<T>(operation: () => Promise<T>, label: string): Promise<T> {
@@ -871,7 +955,8 @@ export class IndexerService {
   private summarizePositions(swaps: WalletSwapRecord[]): SpotPositionSummary[] {
     const grouped = new Map<string, SpotPositionSummary>()
 
-    for (const swap of swaps) {
+    // RPC history is newest first; cost basis must consume trades in ledger order.
+    for (const swap of [...swaps].sort((a, b) => a.timestamp - b.timestamp || a.slot - b.slot)) {
       if (swap.status !== 'success' || !swap.assetMint || !swap.quoteMint || swap.side === 'swap') continue
       let summary = grouped.get(swap.marketKey)
       if (!summary) {
@@ -947,7 +1032,8 @@ export class IndexerService {
     const candles = new Map<number, MarketCandle>()
     const bucketSize = INTERVAL_SECONDS[interval]
 
-    for (const tx of transactions) {
+    // Open/close depend on chronology, independently of RPC response ordering.
+    for (const tx of [...transactions].sort((a, b) => (a.blockTime ?? 0) - (b.blockTime ?? 0) || a.slot - b.slot)) {
       if (tx.meta?.err) continue
       const baseDelta = this.tokenAccountDelta(tx, baseVaultAddress)
       const quoteDelta = this.tokenAccountDelta(tx, quoteVaultAddress)

@@ -1,3 +1,5 @@
+import { SOLANA_MAINNET_GENESIS_HASH } from './solanaIdentity'
+
 export const openApiSpec = {
   openapi: '3.0.3',
   info: {
@@ -9,14 +11,15 @@ export const openApiSpec = {
     schemas: {
       HealthResponse: {
         type: 'object',
-        required: ['ok', 'serviceId', 'ecosystem', 'chainId', 'network', 'rpcEndpoint', 'syncedAt'],
+        required: ['ok', 'serviceId', 'ecosystem', 'chainId', 'network', 'genesisHash', 'latestSlot', 'syncedAt'],
         properties: {
           ok: { type: 'boolean', enum: [true] },
           serviceId: { type: 'string', enum: ['si.soramitsu.io'] },
           ecosystem: { type: 'string', enum: ['solana'] },
           chainId: { type: 'string', enum: ['solana:mainnet'] },
           network: { type: 'string', enum: ['mainnet'] },
-          rpcEndpoint: { type: 'string' },
+          genesisHash: { type: 'string', enum: [SOLANA_MAINNET_GENESIS_HASH] },
+          latestSlot: { type: 'integer', minimum: 1 },
           syncedAt: { type: 'integer' },
         },
       },
