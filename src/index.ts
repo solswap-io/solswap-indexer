@@ -5,7 +5,8 @@ import { PublicKey } from '@solana/web3.js'
 import { loadConfig, type Config } from './config'
 import { IndexerService } from './indexerService'
 import type { CandleInterval } from './models'
-import { openApiSpec } from './openapi'
+import { openApiFor } from './openapi'
+import { networks } from './solanaIdentity'
 import { BoundedRateLimiter } from './rateLimit'
 
 const logger = pino({
@@ -13,13 +14,6 @@ const logger = pino({
 })
 
 const allowedIntervals = new Set<CandleInterval>(['1m', '5m', '15m', '1h', '4h', '1d'])
-
-const serviceIdentity = {
-  serviceId: 'si.soramitsu.io',
-  ecosystem: 'solana',
-  chainId: 'solana:mainnet',
-  network: 'mainnet',
-} as const
 
 type IndexerServiceApi = Pick<
   IndexerService,
@@ -116,6 +110,11 @@ export function safeErrorLogContext(error: unknown) {
 }
 
 export function buildApp(config: Config = loadConfig(), service: IndexerServiceApi = new IndexerService(config)) {
+  const network = service instanceof IndexerService ? service.network : 'mainnet'
+  const identity = networks[network]
+  const { serviceId, ecosystem, chainId, publicBaseUrl } = identity
+  const serviceIdentity = { serviceId, ecosystem, chainId, network }
+  const openApiSpec = openApiFor(identity)
   const app = Fastify({
     logger: false,
     bodyLimit: config.httpBodyLimitBytes,
@@ -132,7 +131,7 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
     schemaVersion: 1,
     ...serviceIdentity,
     serviceName: 'Solswap Indexer',
-    publicBaseUrl: 'https://si.soramitsu.io',
+    publicBaseUrl,
     readOnly: true,
     capabilities: [
       'wallet-balances',

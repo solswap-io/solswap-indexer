@@ -79,7 +79,7 @@ import {
   primitiveMarketOverview,
 } from './primitives'
 import { SolanaConnection } from './solanaConnection'
-import { SOLANA_MAINNET_GENESIS_HASH } from './solanaIdentity'
+import { networks, TESTNET_HOST, TESTNET_PORT, TESTNET_RPC } from './solanaIdentity'
 import {
   addressText,
   programInstructions,
@@ -165,7 +165,10 @@ export class IndexerService {
   private readonly routePrograms: RouteConfig
   private readonly quoteMint: string | null
 
-  constructor(private readonly config: Config) {
+  constructor(private readonly config: Config, readonly network: keyof typeof networks = 'mainnet') {
+    if (network === 'testnet' && (config.host !== TESTNET_HOST || config.port !== TESTNET_PORT || config.rpcEndpoint !== TESTNET_RPC)) {
+      throw new Error('Testnet requires the dedicated loopback listener and official testnet RPC')
+    }
     this.connection = new SolanaConnection(config.rpcEndpoint, 'confirmed')
     this.routePrograms = {
       batch: config.batchAuctionProgramId?.toBase58() ?? null,
@@ -186,7 +189,7 @@ export class IndexerService {
         this.withRpcRetry(() => this.connection.getGenesisHash(), 'getGenesisHash'),
         this.withRpcRetry(() => this.connection.getSlot('confirmed'), 'getSlot'),
       ])
-      if (genesisHash !== SOLANA_MAINNET_GENESIS_HASH) {
+      if (genesisHash !== networks[this.network].genesisHash) {
         throw new Error('unexpected_solana_genesis_hash')
       }
       if (!Number.isSafeInteger(latestSlot) || latestSlot <= 0) {

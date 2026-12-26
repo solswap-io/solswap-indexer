@@ -35,6 +35,27 @@ npm run build
 npm start
 ```
 
+## Local Solana testnet
+
+For a fresh testnet release, pass the directory containing the public
+`program-ids.json` and `mints.json` from the programs repository.
+
+```bash
+npm run build
+npm run start:testnet -- ../solswap/docs/deployments/testnet-2026-12-26
+curl http://127.0.0.1:18788/api/indexer/v1/health
+```
+
+This read-only launcher binds to loopback on port 18788. It checks the public
+Solana testnet genesis hash and slot before listening, identifies itself as
+`solswap-indexer-testnet`, and uses the deployment's XOR mint with USD pricing
+disabled. Use a clean shell with no production overrides. No signer is needed.
+For a local web build, set `VITE_INDEXER_HTTP_ENDPOINT=http://127.0.0.1:18788`.
+Leave that value unset for a public testnet site.
+
+The production entry point, `npm start`, still requires mainnet for SI health.
+No environment setting selects the testnet launcher.
+
 ## Production Container
 ```bash
 docker build -t solswap-indexer:release .

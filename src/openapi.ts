@@ -1,4 +1,4 @@
-import { SOLANA_MAINNET_GENESIS_HASH } from './solanaIdentity'
+import { networks } from './solanaIdentity'
 
 const spotRoute = { type: 'string', enum: ['batch', 'dlmm', 'rfq', 'stableswap'] }
 const moduleStatus = { type: 'string', enum: ['configured', 'unconfigured'] }
@@ -13,7 +13,7 @@ const jsonResponse = (description: string, schema?: string) => ({
   ...(schema ? { content: { 'application/json': { schema: { $ref: `#/components/schemas/${schema}` } } } } : {}),
 })
 
-export const openApiSpec = {
+export const openApiFor = (identity: (typeof networks)[keyof typeof networks]) => ({
   openapi: '3.0.3',
   info: {
     title: 'Solswap Indexer API',
@@ -27,11 +27,11 @@ export const openApiSpec = {
         required: ['ok', 'serviceId', 'ecosystem', 'chainId', 'network', 'genesisHash', 'latestSlot', 'syncedAt', 'capabilities'],
         properties: {
           ok: { type: 'boolean', enum: [true] },
-          serviceId: { type: 'string', enum: ['si.soramitsu.io'] },
+          serviceId: { type: 'string', enum: [identity.serviceId] },
           ecosystem: { type: 'string', enum: ['solana'] },
-          chainId: { type: 'string', enum: ['solana:mainnet'] },
-          network: { type: 'string', enum: ['mainnet'] },
-          genesisHash: { type: 'string', enum: [SOLANA_MAINNET_GENESIS_HASH] },
+          chainId: { type: 'string', enum: [identity.chainId] },
+          network: { type: 'string', enum: [identity.network] },
+          genesisHash: { type: 'string', enum: [identity.genesisHash] },
           latestSlot: { type: 'integer', minimum: 1 },
           syncedAt: { type: 'integer' },
           capabilities: { $ref: '#/components/schemas/Capabilities' },
@@ -119,11 +119,11 @@ export const openApiSpec = {
         ],
         properties: {
           schemaVersion: { type: 'integer', enum: [1] },
-          serviceId: { type: 'string', enum: ['si.soramitsu.io'] },
+          serviceId: { type: 'string', enum: [identity.serviceId] },
           serviceName: { type: 'string' },
           ecosystem: { type: 'string', enum: ['solana'] },
-          chainId: { type: 'string', enum: ['solana:mainnet'] },
-          network: { type: 'string', enum: ['mainnet'] },
+          chainId: { type: 'string', enum: [identity.chainId] },
+          network: { type: 'string', enum: [identity.network] },
           publicBaseUrl: { type: 'string', format: 'uri' },
           readOnly: { type: 'boolean', enum: [true] },
           capabilities: { type: 'array', items: { type: 'string' } },
@@ -435,4 +435,6 @@ export const openApiSpec = {
       },
     },
   },
-}
+})
+
+export const openApiSpec = openApiFor(networks.mainnet)
