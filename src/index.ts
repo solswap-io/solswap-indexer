@@ -35,6 +35,13 @@ type IndexerServiceApi = Pick<
   | 'getPendingIntents'
   | 'getMarketCandles'
   | 'getMarketOverview'
+  | 'getCapabilities'
+  | 'getPortfolio'
+  | 'getPrimitivePositions'
+  | 'getPrimitiveWalletHistory'
+  | 'getPrimitiveMarkets'
+  | 'getPrimitiveMarketOverview'
+  | 'getPrimitiveMarketHistory'
 >
 
 function normalizePublicKey(value: unknown, reply: FastifyReply): string | null {
@@ -73,6 +80,18 @@ function parseLimit(value: unknown, fallback: number, max: number): number | nul
   const parsed = Number.parseInt(raw, 10)
   if (!Number.isFinite(parsed) || parsed <= 0 || parsed > max) return null
   return Math.min(parsed, max)
+}
+
+function historyPage(query: unknown, reply: FastifyReply): { before: string | null; limit: number } | { error: string } {
+  const { before: rawBefore, limit: rawLimit } = query as { before?: unknown; limit?: unknown }
+  const limit = parseLimit(rawLimit, 50, 250)
+  if (limit == null) {
+    reply.status(400)
+    return errorBody('invalid_limit')
+  }
+  const before = normalizeSignature(rawBefore, reply)
+  if (rawBefore != null && before == null) return errorBody('invalid_before')
+  return { before, limit }
 }
 
 function errorBody(error: string) {
@@ -128,6 +147,10 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
       'pending-intents',
       'market-candles',
       'market-overview',
+      'portfolio',
+      'primitive-positions',
+      'primitive-markets',
+      'primitive-history',
     ],
     endpoints: {
       health: '/api/indexer/v1/health',
@@ -143,6 +166,12 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
       pendingIntents: '/api/indexer/v1/accounts/{wallet}/pending-intents',
       marketCandles: '/api/indexer/v1/markets/{marketAddress}/candles',
       marketOverview: '/api/indexer/v1/markets/{marketAddress}/overview',
+      portfolio: '/api/indexer/v1/accounts/{wallet}/portfolio',
+      primitivePositions: '/api/indexer/v1/accounts/{wallet}/primitives',
+      primitiveWalletHistory: '/api/indexer/v1/accounts/{wallet}/primitives/history',
+      primitiveMarkets: '/api/indexer/v1/primitives/markets',
+      primitiveMarketOverview: '/api/indexer/v1/primitives/markets/{marketAddress}/overview',
+      primitiveMarketHistory: '/api/indexer/v1/primitives/markets/{marketAddress}/history',
     },
   }
 
@@ -192,6 +221,7 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
     ok: true,
     ...serviceIdentity,
     ...(await service.getClusterHealth()),
+    capabilities: service.getCapabilities(),
   }))
 
   app.get('/api/indexer/v1/service-info', async () => serviceInfo)
@@ -283,7 +313,46 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
     if (query.marketAddress && !normalizePublicKey(query.marketAddress, reply)) {
       return errorBody('invalid_market')
     }
-    return service.getPendingIntents(wallet, query.marketAddress ?? null)
+    return service.getPendingIntents(wallet, query.marketAddress || null)
+  })
+
+  app.get('/api/indexer/v1/accounts/:wallet/portfolio', async (request, reply) => {
+    const wallet = normalizePublicKey((request.params as { wallet: string }).wallet, reply)
+    if (!wallet) return errorBody('invalid_wallet')
+    return service.getPortfolio(wallet)
+  })
+
+  app.get('/api/indexer/v1/accounts/:wallet/primitives', async (request, reply) => {
+    const wallet = normalizePublicKey((request.params as { wallet: string }).wallet, reply)
+    if (!wallet) return errorBody('invalid_wallet')
+    return service.getPrimitivePositions(wallet)
+  })
+
+  app.get('/api/indexer/v1/accounts/:wallet/primitives/history', async (request, reply) => {
+    const wallet = normalizePublicKey((request.params as { wallet: string }).wallet, reply)
+    if (!wallet) return errorBody('invalid_wallet')
+    const page = historyPage(request.query, reply)
+    if ('error' in page) return page
+    const { market } = request.query as { market?: unknown }
+    const marketAddress = market == null ? null : normalizePublicKey(market, reply)
+    if (market != null && !marketAddress) return errorBody('invalid_market')
+    return service.getPrimitiveWalletHistory(wallet, page.before, page.limit, marketAddress)
+  })
+
+  app.get('/api/indexer/v1/primitives/markets', async () => service.getPrimitiveMarkets())
+
+  app.get('/api/indexer/v1/primitives/markets/:marketAddress/overview', async (request, reply) => {
+    const market = normalizePublicKey((request.params as { marketAddress: string }).marketAddress, reply)
+    if (!market) return errorBody('invalid_market')
+    return service.getPrimitiveMarketOverview(market)
+  })
+
+  app.get('/api/indexer/v1/primitives/markets/:marketAddress/history', async (request, reply) => {
+    const market = normalizePublicKey((request.params as { marketAddress: string }).marketAddress, reply)
+    if (!market) return errorBody('invalid_market')
+    const page = historyPage(request.query, reply)
+    if ('error' in page) return page
+    return service.getPrimitiveMarketHistory(market, page.before, page.limit)
   })
 
   app.get('/api/indexer/v1/markets/:marketAddress/candles', async (request, reply) => {
@@ -327,8 +396,18 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
   return app
 }
 
+function loadConfigOrExit(): Config {
+  try {
+    return loadConfig()
+  } catch (error) {
+    // These messages name the variable to correct and never repeat the RPC endpoint.
+    logger.error({ reason: (error as Error).message }, 'solswap-indexer is misconfigured')
+    process.exit(1)
+  }
+}
+
 async function start() {
-  const config = loadConfig()
+  const config = loadConfigOrExit()
   const service = new IndexerService(config)
   const app = buildApp(config, service)
 

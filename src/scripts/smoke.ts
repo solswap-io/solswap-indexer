@@ -35,11 +35,21 @@ function testConfig(overrides: Partial<Config> = {}): Config {
     batchAuctionProgramId: null,
     dlmmProgramId: null,
     rfqProgramId: null,
-    ssMint: null,
-    quoteUsdRate: 1,
+    stableswapProgramId: null,
+    farmsProgramId: null,
+    perpsProgramId: null,
+    optionsProgramId: null,
+    primitivesProgramId: null,
+    coverProgramId: null,
+    launchpadProgramId: null,
+    xorMint: null,
+    quoteUsdRate: null,
     accountScanLimit: 150,
     marketScanLimit: 250,
+    rpcBatchSize: 50,
+    rpcBatchConcurrency: 2,
     cacheTtlMs: 1,
+    cacheMaxEntries: 512,
     corsAllowOrigin: '*',
     trustedProxyCidrs: [],
     httpBodyLimitBytes: 64 * 1024,
@@ -55,7 +65,18 @@ function testConfig(overrides: Partial<Config> = {}): Config {
 }
 
 function fakeService() {
+  // Without programs the service answers these from its configuration alone.
+  const unconfigured = new IndexerService(testConfig())
   return {
+    getCapabilities: () => unconfigured.getCapabilities(),
+    getPortfolio: (wallet: string) => unconfigured.getPortfolio(wallet),
+    getPrimitivePositions: (wallet: string) => unconfigured.getPrimitivePositions(wallet),
+    getPrimitiveMarkets: () => unconfigured.getPrimitiveMarkets(),
+    getPrimitiveMarketOverview: (market: string) => unconfigured.getPrimitiveMarketOverview(market),
+    getPrimitiveWalletHistory: (...page: Parameters<IndexerService['getPrimitiveWalletHistory']>) =>
+      unconfigured.getPrimitiveWalletHistory(...page),
+    getPrimitiveMarketHistory: (...page: Parameters<IndexerService['getPrimitiveMarketHistory']>) =>
+      unconfigured.getPrimitiveMarketHistory(...page),
     async getClusterHealth() {
       return {
         genesisHash: SOLANA_MAINNET_GENESIS_HASH,
@@ -282,6 +303,75 @@ async function testWalletRoutes() {
   assert.equal(serviceInfo.json().readOnly, true)
   assert.equal(serviceInfo.json().endpoints.openapi, '/api/indexer/v1/openapi.json')
 
+  await app.close()
+}
+
+// The routes that the Solswap web app reads, with the fields it cannot render without.
+async function testWebAppRoutes() {
+  const calls: unknown[][] = []
+  const service = fakeService()
+  const app = buildApp(testConfig(), {
+    ...service,
+    getPrimitiveWalletHistory: (...page) => {
+      calls.push(page)
+      return service.getPrimitiveWalletHistory(...page)
+    },
+    getPrimitiveMarketHistory: (...page) => {
+      calls.push(page)
+      return service.getPrimitiveMarketHistory(...page)
+    },
+  })
+  const get = async (url: string) => {
+    const response = await app.inject({ method: 'GET', url: `/api/indexer/v1${url}` })
+    return { status: response.statusCode, body: response.json() }
+  }
+
+  const { capabilities } = (await get('/health')).body
+  assert.deepEqual(capabilities.enabledRoutes, [])
+  assert.deepEqual(Object.keys(capabilities.modulePrograms), ['farms', 'perps', 'options', 'primitives', 'cover', 'launchpad'])
+  assert.deepEqual(capabilities.features, { primitiveHistory: false })
+  assert.equal(capabilities.limits.accountScanLimit, 150)
+
+  const portfolio = await get(`/accounts/${VALID_WALLET}/portfolio`)
+  assert.equal(portfolio.status, 200)
+  assert.deepEqual(portfolio.body.spot, { positions: [], pendingIntents: [], recentSwaps: [] })
+  assert.deepEqual(portfolio.body.primitives.recentActivity, [])
+  assert.deepEqual(portfolio.body.farms, {
+    status: 'unconfigured', total: 0, items: [], notices: ['farms_program_not_configured'],
+  })
+  assert.equal(portfolio.body.risk.farmStakeAmount, '0')
+
+  assert.deepEqual((await get(`/accounts/${VALID_WALLET}/primitives`)).body.positions, [])
+  assert.deepEqual((await get('/primitives/markets')).body.markets, [])
+  assert.equal((await get(`/primitives/markets/${VALID_MINT}/overview`)).body.overview, null)
+
+  const before = '2'.repeat(88)
+  const walletHistory = await get(`/accounts/${VALID_WALLET}/primitives/history?limit=100&before=${before}&market=${VALID_MINT}`)
+  assert.equal(walletHistory.status, 200)
+  assert.equal(walletHistory.body.status, 'unconfigured')
+  assert.equal((await get(`/primitives/markets/${VALID_MINT}/history`)).body.nextBefore, null)
+  assert.deepEqual(calls, [[VALID_WALLET, before, 100, VALID_MINT], [VALID_MINT, null, 50]])
+
+  for (const [url, error] of [
+    ['/accounts/not-a-key/portfolio', 'invalid_wallet'],
+    ['/accounts/not-a-key/primitives', 'invalid_wallet'],
+    [`/accounts/${VALID_WALLET}/primitives/history?limit=251`, 'invalid_limit'],
+    [`/accounts/${VALID_WALLET}/primitives/history?before=bad`, 'invalid_before'],
+    [`/accounts/${VALID_WALLET}/primitives/history?market=bad`, 'invalid_market'],
+    ['/primitives/markets/not-a-key/overview', 'invalid_market'],
+    ['/primitives/markets/not-a-key/history', 'invalid_market'],
+  ]) {
+    assert.deepEqual(await get(url), { status: 400, body: { error } })
+  }
+
+  // Every advertised endpoint must be both served and documented.
+  const paths = Object.keys((await get('/openapi.json')).body.paths)
+  for (const endpoint of Object.values((await get('/service-info')).body.endpoints) as string[]) {
+    assert.ok(endpoint === '/api/indexer/v1/openapi.json' || paths.includes(endpoint), `${endpoint} is not documented`)
+    const routeUrl = endpoint.replace(/\{([a-zA-Z]+)\}/g, ':$1')
+    const method = endpoint.endsWith('/tokens/metadata') ? 'POST' : 'GET'
+    assert.ok(app.hasRoute({ method, url: routeUrl }), `${endpoint} is not served`)
+  }
   await app.close()
 }
 
@@ -519,6 +609,7 @@ async function testOccupiedPortFailsClosed() {
 async function main() {
   testDecodeEpochState()
   await testWalletRoutes()
+  await testWebAppRoutes()
   await testNegativeRoutes()
   await testRateLimit()
   await testRpcRetry()

@@ -22,18 +22,26 @@ This service is the Solana/Solswap read-only indexer backing `https://si.soramit
   - `/api/indexer/v1/accounts/{wallet}/pending-intents`
   - `/api/indexer/v1/markets/{marketAddress}/candles`
   - `/api/indexer/v1/markets/{marketAddress}/overview`
+- The Solswap web app also needs `capabilities` in the health payload and:
+  - `/api/indexer/v1/accounts/{wallet}/portfolio`
+  - `/api/indexer/v1/accounts/{wallet}/primitives`
+  - `/api/indexer/v1/accounts/{wallet}/primitives/history`
+  - `/api/indexer/v1/primitives/markets`
+  - `/api/indexer/v1/primitives/markets/{marketAddress}/overview`
+  - `/api/indexer/v1/primitives/markets/{marketAddress}/history`
 - SI is read-only. Transaction simulation and broadcast must use wallet-configured
   Solana RPC endpoints, not SI.
 
 ## Current Production Identity/Configuration Blocker
 
-Live evidence reviewed on 2026-07-10 confirms that `https://si.soramitsu.io`
+Live evidence reviewed on 2026-12-24 confirms that `https://si.soramitsu.io`
 serves the Solana/Solswap indexer rather than the TON indexer. Production is
 still blocked by `production-mainnet-identity-config-mismatch`: the health
 payload advertises `https://api.testnet.solana.com`, omits `serviceId`,
-`ecosystem`, `chainId`, and `network`, and
-`GET /api/indexer/v1/service-info` returns 404. Deploy this repository's current
-mainnet identity contract before setting `releaseEnabled` to `true`.
+`ecosystem`, `chainId`, and `network`, and both
+`GET /api/indexer/v1/service-info` and `GET /api/indexer/v1/openapi.json` return
+404. Deploy this repository's current mainnet identity contract, in the order
+given in `docs/production-cutover.md`, before setting `releaseEnabled` to `true`.
 
 The smoke check must continue to reject a future routing regression. A health
 payload containing TON-only fields such as `lastMasterSeqno`, or an OpenAPI
@@ -60,8 +68,11 @@ RPC_RETRY_BASE_DELAY_MS=250
 LOG_LEVEL=info
 ```
 
-Configure `BATCH_AUCTION_PROGRAM_ID`, `DLMM_PROGRAM_ID`, `RFQ_PROGRAM_ID`, and
-`SS_MINT` when those Solswap analytics routes are production-ready.
+Configure the Solswap program IDs and `XOR_MINT` once the programs are deployed on
+mainnet; `docs/production-cutover.md` lists them. Without them the wallet
+endpoints work, and the Solswap endpoints answer with empty, `unconfigured`
+results. The public mainnet RPC endpoint is rate-limited and only suits a first
+smoke check.
 
 Treat the complete `SOLANA_RPC_ENDPOINT` as a secret-capable value. URL
 userinfo and fragments are rejected, while provider paths/query parameters are
@@ -73,7 +84,7 @@ public health payloads, startup logs, or deployment evidence.
 Build the production image from this repo root:
 
 ```sh
-docker build -t si-indexer:release .
+docker build -t solswap-indexer:release .
 ```
 
 The production Compose contract requires an immutable image reference, reviewed
@@ -101,12 +112,12 @@ docker run --rm --read-only --init --user node --cap-drop ALL \
   -e CORS_ALLOW_ORIGIN=* \
   -e TRUSTED_PROXY_CIDRS=172.20.0.0/24 \
   -e RATE_LIMIT_MAX=120 \
-  si-indexer:release
+  solswap-indexer:release
 ```
 
 The checked-in `Dockerfile` defaults to the public read-only Solana mainnet
-configuration. Program IDs can be supplied with environment variables when the
-analytics routes are ready for production traffic.
+configuration. The container only sees the variables that
+`docker-compose.production.yml` names.
 
 Forwarding headers are ignored unless the immediate proxy matches
 `TRUSTED_PROXY_CIDRS`. Per-client state is bounded by `RATE_LIMIT_MAX_KEYS`, and

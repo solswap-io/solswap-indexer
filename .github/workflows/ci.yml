@@ -44,12 +44,17 @@ jobs:
 
       - run: npm ci
       - run: npm audit --omit=dev
-      - name: Deployment evidence audit
+      - name: Deployment evidence tests
         run: |
           npm run test:deployment-evidence-template
           npm run generate:deployment-evidence-template -- --output build/reports/production-deployment-evidence-template.json
           npm run test:deployment-evidence-audit
-          npm run audit:deployment-evidence
+      - name: Deployment evidence audit
+        # A commit cannot contain its own hash, so evidence that is marked ready
+        # names an earlier commit: the deployed one, which this variable holds.
+        env:
+          DEPLOYMENT_EVIDENCE_EXPECTED_COMMIT: ${{ vars.DEPLOYMENT_EVIDENCE_EXPECTED_COMMIT }}
+        run: npm run audit:deployment-evidence
       - run: npm test
       - run: npm run build
       - name: Build production Docker image

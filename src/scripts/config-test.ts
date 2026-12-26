@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
 
 import { loadConfig } from '../config'
 
@@ -9,11 +11,22 @@ const controlledKeys = [
   'BATCH_AUCTION_PROGRAM_ID',
   'DLMM_PROGRAM_ID',
   'RFQ_PROGRAM_ID',
+  'STABLESWAP_PROGRAM_ID',
+  'FARMS_PROGRAM_ID',
+  'PERPS_PROGRAM_ID',
+  'OPTIONS_PROGRAM_ID',
+  'PRIMITIVES_PROGRAM_ID',
+  'COVER_PROGRAM_ID',
+  'LAUNCHPAD_PROGRAM_ID',
+  'XOR_MINT',
   'SS_MINT',
   'QUOTE_USD_RATE',
   'ACCOUNT_SCAN_LIMIT',
   'MARKET_SCAN_LIMIT',
+  'RPC_BATCH_SIZE',
+  'RPC_BATCH_CONCURRENCY',
   'CACHE_TTL_MS',
+  'CACHE_MAX_ENTRIES',
   'CORS_ALLOW_ORIGIN',
   'TRUSTED_PROXY_CIDRS',
   'HTTP_BODY_LIMIT_BYTES',
@@ -53,6 +66,8 @@ assert.equal(defaults.port, 8788)
 assert.equal(defaults.rpcEndpoint, 'https://api.mainnet-beta.solana.com/')
 assert.equal(defaults.accountScanLimit, 150)
 assert.equal(defaults.batchAuctionProgramId, null)
+assert.equal(defaults.quoteUsdRate, null, 'Without a rate there must be no USD values')
+assert.deepEqual([defaults.rpcBatchSize, defaults.rpcBatchConcurrency, defaults.cacheMaxEntries], [50, 2, 512])
 
 const validKey = '11111111111111111111111111111111'
 const valid = withCleanConfigEnv(
@@ -63,6 +78,8 @@ const valid = withCleanConfigEnv(
     BATCH_AUCTION_PROGRAM_ID: validKey,
     DLMM_PROGRAM_ID: validKey,
     RFQ_PROGRAM_ID: validKey,
+    PRIMITIVES_PROGRAM_ID: validKey,
+    XOR_MINT: validKey,
     SS_MINT: validKey,
     QUOTE_USD_RATE: '1.25',
     ACCOUNT_SCAN_LIMIT: '200',
@@ -85,6 +102,9 @@ assert.equal(valid.port, 18888)
 assert.equal(valid.quoteUsdRate, 1.25)
 assert.equal(valid.cacheTtlMs, 0)
 assert.equal(valid.batchAuctionProgramId?.toBase58(), validKey)
+assert.equal(valid.primitivesProgramId?.toBase58(), validKey)
+assert.equal(valid.xorMint?.toBase58(), validKey)
+assert.equal(valid.perpsProgramId, null)
 assert.deepEqual(valid.trustedProxyCidrs, ['10.0.0.0/8', '2001:db8::/32'])
 assert.equal(valid.httpBodyLimitBytes, 32768)
 
@@ -104,9 +124,16 @@ for (const [overrides, expected] of [
   [{ QUOTE_USD_RATE: '' }, /QUOTE_USD_RATE must be a finite number/],
   [{ QUOTE_USD_RATE: '0' }, /QUOTE_USD_RATE must be a finite number/],
   [{ QUOTE_USD_RATE: '-1' }, /QUOTE_USD_RATE must be a finite number/],
+  [{ QUOTE_USD_RATE: '1' }, /QUOTE_USD_RATE must not be 1, which is a placeholder/],
+  [{ QUOTE_USD_RATE: '1.00' }, /QUOTE_USD_RATE must not be 1, which is a placeholder/],
   [{ ACCOUNT_SCAN_LIMIT: '0' }, /ACCOUNT_SCAN_LIMIT must be an integer/],
   [{ MARKET_SCAN_LIMIT: '-1' }, /MARKET_SCAN_LIMIT must be an integer/],
+  [{ MARKET_SCAN_LIMIT: '1001' }, /MARKET_SCAN_LIMIT must be an integer/],
+  [{ RPC_BATCH_SIZE: '0' }, /RPC_BATCH_SIZE must be an integer/],
+  [{ RPC_BATCH_CONCURRENCY: '33' }, /RPC_BATCH_CONCURRENCY must be an integer/],
   [{ CACHE_TTL_MS: '-1' }, /CACHE_TTL_MS must be an integer/],
+  [{ CACHE_MAX_ENTRIES: '0' }, /CACHE_MAX_ENTRIES must be an integer/],
+  [{ SS_MINT: validKey }, /XOR_MINT must be set/],
   [{ RATE_LIMIT_WINDOW_MS: '0' }, /RATE_LIMIT_WINDOW_MS must be an integer/],
   [{ RATE_LIMIT_MAX: '0' }, /RATE_LIMIT_MAX must be an integer/],
   [{ RATE_LIMIT_MAX_KEYS: '0' }, /RATE_LIMIT_MAX_KEYS must be an integer/],
@@ -131,7 +158,7 @@ expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.1.2.3\/8' }, /contains CIDR host 
 expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.0.0.0\/8,10.0.0.0\/8' }, /contains duplicate entry/)
 expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.0.0.0\/8,10.1.0.0\/16' }, /contains overlapping entries/)
 
-for (const key of ['BATCH_AUCTION_PROGRAM_ID', 'DLMM_PROGRAM_ID', 'RFQ_PROGRAM_ID', 'SS_MINT']) {
+for (const key of controlledKeys.filter((name) => name.endsWith('_PROGRAM_ID') || name === 'XOR_MINT')) {
   expectConfigFailure({ [key]: 'not-a-public-key' }, new RegExp(`${key} must be a valid Solana public key`))
 }
 
@@ -160,5 +187,18 @@ expectConfigFailure(
   { SOLANA_RPC_ENDPOINT: 'https://api.devnet.solana.com' },
   /must target Solana mainnet for the si\.soramitsu\.io service identity/,
 )
+
+// The operator must learn which variable is wrong, without the provider URL in the log.
+const refusedStart = spawnSync(process.execPath, [...process.execArgv, join(__dirname, '..', 'index.ts')], {
+  encoding: 'utf8',
+  env: {
+    ...process.env,
+    SOLANA_RPC_ENDPOINT: 'https://rpc.example.org/private/project-id?api-key=sensitive-value',
+    PERPS_PROGRAM_ID: 'CHANGE_ME_PERPS_PROGRAM_ID',
+  },
+})
+assert.equal(refusedStart.status, 1)
+assert.match(refusedStart.stdout, /"reason":"PERPS_PROGRAM_ID must be a valid Solana public key\."/)
+assert.doesNotMatch(refusedStart.stdout + refusedStart.stderr, /project-id|sensitive-value/)
 
 process.stdout.write('solswap config fail-closed tests passed\n')

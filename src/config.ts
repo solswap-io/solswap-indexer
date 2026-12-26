@@ -8,11 +8,23 @@ export type Config = {
   batchAuctionProgramId: PublicKey | null
   dlmmProgramId: PublicKey | null
   rfqProgramId: PublicKey | null
-  ssMint: PublicKey | null
-  quoteUsdRate: number
+  stableswapProgramId: PublicKey | null
+  farmsProgramId: PublicKey | null
+  perpsProgramId: PublicKey | null
+  optionsProgramId: PublicKey | null
+  primitivesProgramId: PublicKey | null
+  coverProgramId: PublicKey | null
+  launchpadProgramId: PublicKey | null
+  /** Every Solswap market is quoted in XOR. */
+  xorMint: PublicKey | null
+  /** USD per XOR. Null leaves every USD value empty. */
+  quoteUsdRate: number | null
   accountScanLimit: number
   marketScanLimit: number
+  rpcBatchSize: number
+  rpcBatchConcurrency: number
   cacheTtlMs: number
+  cacheMaxEntries: number
   corsAllowOrigin: string
   trustedProxyCidrs: string[]
   httpBodyLimitBytes: number
@@ -153,9 +165,9 @@ function envInt(key: string, fallback: number, options: { min?: number; max?: nu
   return value
 }
 
-function envFloat(key: string, fallback: number, options: { min?: number; max?: number } = {}): number {
+function envFloat(key: string, options: { min?: number; max?: number } = {}): number | null {
   const configured = process.env[key]
-  if (configured === undefined) return fallback
+  if (configured === undefined) return null
   const raw = configured.trim()
   if (!/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(raw)) {
     throw new Error(`${key} must be a finite number in decimal notation.`)
@@ -212,6 +224,24 @@ function rpcEndpointFromEnv(): string {
   return value
 }
 
+function xorMintFromEnv(): PublicKey | null {
+  const xorMint = envPubkey('XOR_MINT')
+  // An environment written for an older release would otherwise lose its prices without a word.
+  if (!xorMint && envString('SS_MINT')) {
+    throw new Error('XOR_MINT must be set: Solswap markets are quoted in XOR, and SS_MINT is no longer read.')
+  }
+  return xorMint
+}
+
+function quoteUsdRateFromEnv(): number | null {
+  const rate = envFloat('QUOTE_USD_RATE', { min: Number.MIN_VALUE })
+  // The Solswap deploy script writes 1, which would show every XOR amount as the same number of dollars.
+  if (rate === 1) {
+    throw new Error('QUOTE_USD_RATE must not be 1, which is a placeholder: remove it, or set the reviewed USD price of one XOR.')
+  }
+  return rate
+}
+
 export function loadConfig(): Config {
   return {
     host: envString('HOST') ?? '0.0.0.0',
@@ -220,11 +250,22 @@ export function loadConfig(): Config {
     batchAuctionProgramId: envPubkey('BATCH_AUCTION_PROGRAM_ID'),
     dlmmProgramId: envPubkey('DLMM_PROGRAM_ID'),
     rfqProgramId: envPubkey('RFQ_PROGRAM_ID'),
-    ssMint: envPubkey('SS_MINT'),
-    quoteUsdRate: envFloat('QUOTE_USD_RATE', 1, { min: Number.MIN_VALUE }),
-    accountScanLimit: envInt('ACCOUNT_SCAN_LIMIT', 150, { min: 1 }),
-    marketScanLimit: envInt('MARKET_SCAN_LIMIT', 250, { min: 1 }),
+    stableswapProgramId: envPubkey('STABLESWAP_PROGRAM_ID'),
+    farmsProgramId: envPubkey('FARMS_PROGRAM_ID'),
+    perpsProgramId: envPubkey('PERPS_PROGRAM_ID'),
+    optionsProgramId: envPubkey('OPTIONS_PROGRAM_ID'),
+    primitivesProgramId: envPubkey('PRIMITIVES_PROGRAM_ID'),
+    coverProgramId: envPubkey('COVER_PROGRAM_ID'),
+    launchpadProgramId: envPubkey('LAUNCHPAD_PROGRAM_ID'),
+    xorMint: xorMintFromEnv(),
+    quoteUsdRate: quoteUsdRateFromEnv(),
+    // One getSignaturesForAddress call returns at most 1000 signatures.
+    accountScanLimit: envInt('ACCOUNT_SCAN_LIMIT', 150, { min: 1, max: 1000 }),
+    marketScanLimit: envInt('MARKET_SCAN_LIMIT', 250, { min: 1, max: 1000 }),
+    rpcBatchSize: envInt('RPC_BATCH_SIZE', 50, { min: 1, max: 1000 }),
+    rpcBatchConcurrency: envInt('RPC_BATCH_CONCURRENCY', 2, { min: 1, max: 32 }),
     cacheTtlMs: envInt('CACHE_TTL_MS', 15_000, { min: 0 }),
+    cacheMaxEntries: envInt('CACHE_MAX_ENTRIES', 512, { min: 1, max: 100_000 }),
     corsAllowOrigin: envString('CORS_ALLOW_ORIGIN') ?? '*',
     trustedProxyCidrs: trustedProxyCidrsFromEnv(),
     httpBodyLimitBytes: envInt('HTTP_BODY_LIMIT_BYTES', 64 * 1024, { min: 1024, max: 1024 * 1024 }),

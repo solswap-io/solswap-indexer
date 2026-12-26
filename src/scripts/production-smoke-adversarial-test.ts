@@ -24,6 +24,12 @@ const openApiPaths = () => ({
   '/api/indexer/v1/accounts/{wallet}/txs': {},
   '/api/indexer/v1/tokens/{mint}/metadata': {},
   '/api/indexer/v1/tokens/metadata': {},
+  '/api/indexer/v1/accounts/{wallet}/portfolio': {},
+  '/api/indexer/v1/accounts/{wallet}/primitives': {},
+  '/api/indexer/v1/accounts/{wallet}/primitives/history': {},
+  '/api/indexer/v1/primitives/markets': {},
+  '/api/indexer/v1/primitives/markets/{marketAddress}/overview': {},
+  '/api/indexer/v1/primitives/markets/{marketAddress}/history': {},
 })
 
 const validRoutes = (): Routes => ({
@@ -37,6 +43,7 @@ const validRoutes = (): Routes => ({
       genesisHash: SOLANA_MAINNET_GENESIS_HASH,
       latestSlot: 123,
       syncedAt: Math.floor(Date.now() / 1000),
+      capabilities: { enabledRoutes: [] },
     },
   },
   '/api/indexer/v1/service-info': {
@@ -320,6 +327,15 @@ const main = async () => {
   ;(futureHealth['/api/indexer/v1/health'].body as Record<string, unknown>).syncedAt =
     Math.floor(Date.now() / 1000) + 31
   await assertSmokeRejects(futureHealth, /health syncedAt must be within 120 seconds/)
+
+  const missingCapabilities = validRoutes()
+  delete (missingCapabilities['/api/indexer/v1/health'].body as Record<string, unknown>).capabilities
+  await assertSmokeRejects(missingCapabilities, /health capabilities must be an object; received <missing>/)
+
+  const missingWebAppRoute = validRoutes()
+  delete (missingWebAppRoute['/api/indexer/v1/openapi.json'].body as { paths: Record<string, unknown> })
+    .paths['/api/indexer/v1/accounts/{wallet}/portfolio']
+  await assertSmokeRejects(missingWebAppRoute, /OpenAPI is missing \/api\/indexer\/v1\/accounts\/\{wallet\}\/portfolio/)
 
   const missingServiceInfo = validRoutes()
   delete missingServiceInfo['/api/indexer/v1/service-info']

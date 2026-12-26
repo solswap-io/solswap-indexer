@@ -1,7 +1,8 @@
 # Release Checklist
 
 Use this checklist for every Solana/Solswap indexer release PR from `develop` to
-`master`.
+`master`. `docs/production-cutover.md` gives the order and the commands for the
+production host.
 
 ## Before The Release PR
 
@@ -42,7 +43,7 @@ Use this checklist for every Solana/Solswap indexer release PR from `develop` to
   image build, and OpenAPI smoke.
 - Confirm `https://si.soramitsu.io` serves the Solswap indexer with a mainnet
   RPC endpoint and the complete health/service-info identity contract. The
-  2026-07-10 evidence remains blocked by
+  2026-12-24 evidence remains blocked by
   `production-mainnet-identity-config-mismatch` until those checks pass.
 - Confirm the read-only wallet API posture and Solana RPC backoff settings.
 - Run `SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production`

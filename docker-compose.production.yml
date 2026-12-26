@@ -30,3 +30,23 @@ services:
       RPC_RETRY_ATTEMPTS: "3"
       RPC_RETRY_BASE_DELAY_MS: "250"
       LOG_LEVEL: info
+      # A name without a value takes it from the shell or from `--env-file`, and
+      # stays unset when neither has it.
+      BATCH_AUCTION_PROGRAM_ID:
+      DLMM_PROGRAM_ID:
+      RFQ_PROGRAM_ID:
+      STABLESWAP_PROGRAM_ID:
+      FARMS_PROGRAM_ID:
+      PERPS_PROGRAM_ID:
+      OPTIONS_PROGRAM_ID:
+      PRIMITIVES_PROGRAM_ID:
+      COVER_PROGRAM_ID:
+      LAUNCHPAD_PROGRAM_ID:
+      XOR_MINT:
+      QUOTE_USD_RATE:
+      ACCOUNT_SCAN_LIMIT:
+      MARKET_SCAN_LIMIT:
+      RPC_BATCH_SIZE:
+      RPC_BATCH_CONCURRENCY:
+      CACHE_TTL_MS:
+      CACHE_MAX_ENTRIES:

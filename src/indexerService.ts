@@ -1,18 +1,44 @@
 import {
-  Connection,
+  type AccountInfo,
+  type Connection,
   type ParsedTransactionWithMeta,
   PublicKey,
   type TokenBalance,
 } from '@solana/web3.js'
 
-import { decodeEpochState, decodeIntent, decodeMarketConfig, batchEpochPda, batchIntentPda, currentEpochForSlot } from './batchAuction'
+import {
+  BATCH_INTENT_CANCELLED_OFFSET,
+  BATCH_INTENT_LEN,
+  BATCH_INTENT_MARKET_OFFSET,
+  BATCH_INTENT_USER_OFFSET,
+  BATCH_MARKET_MIN_LEN,
+  batchEpochPda,
+  type BatchEpochState,
+  type BatchMarketConfig,
+  currentEpochForSlot,
+  decodeEpochState,
+  decodeIntent,
+  decodeMarketConfig,
+} from './batchAuction'
+import { q64ToNumber, readU8 } from './bytes'
+import type { Config } from './config'
 import type {
   CandleInterval,
+  IndexerCapabilities,
+  IndexerModule,
   MarketCandle,
   MarketCandlesResponse,
   MarketOverview,
+  ModuleSummary,
   PendingIntentSummary,
   PendingIntentsResponse,
+  PerpsPositionItem,
+  PortfolioResponse,
+  PrimitiveActivity,
+  PrimitiveHistoryResponse,
+  PrimitiveMarketOverviewResponse,
+  PrimitiveMarketsResponse,
+  PrimitivePositionsResponse,
   SpotPositionSummary,
   SpotRoute,
   WalletSwapRecord,
@@ -20,7 +46,6 @@ import type {
   SpotPositionsResponse,
   SolanaTokenBalance,
   SolanaTokenProgram,
-  TokenMetadata,
   TokenMetadataBatchResponse,
   TokenMetadataResponse,
   TokenTransferFee,
@@ -32,8 +57,37 @@ import type {
   WalletTransactionRecord,
   WalletTransactionsResponse,
 } from './models'
-import type { Config } from './config'
+import {
+  coverPositionLayout,
+  farmPositionLayout,
+  launchpadPositionLayout,
+  optionsPositionLayout,
+  perpsConfigAddress,
+  perpsPositionLayout,
+  type PositionLayout,
+  primitivePositionItem,
+  primitivePositionLayout,
+  riskEngineFromPerpsConfig,
+} from './modulePositions'
+import {
+  decodePrimitiveInstruction,
+  decodePrimitiveMarket,
+  PRIMITIVE_MARKET_LEN,
+  primitiveActivity,
+  type PrimitiveMarket,
+  primitiveMarketItem,
+  primitiveMarketOverview,
+} from './primitives'
+import { SolanaConnection } from './solanaConnection'
 import { SOLANA_MAINNET_GENESIS_HASH } from './solanaIdentity'
+import {
+  addressText,
+  programInstructions,
+  tokenAccountChange,
+  tokenAccountOwner,
+  tokenTransfer,
+  transactionError,
+} from './transactions'
 
 type CacheEntry<T> = {
   expiresAt: number
@@ -41,6 +95,51 @@ type CacheEntry<T> = {
 }
 
 type RouteConfig = Record<SpotRoute, string | null>
+type TokenLeg = { mint: string; amount: number }
+type BatchClaim = { tx: ParsedTransactionWithMeta; accounts: string[] }
+type BatchMarket = {
+  program: PublicKey
+  config: BatchMarketConfig
+  marketKey: string
+  /** Raw units in one token. */
+  tokenUnit: number
+  /** Turns raw XOR per raw token unit into XOR per token. */
+  priceScale: number
+}
+type MarketTrade = { timestamp: number; epoch: bigint; price: number; volumeBase: number }
+type WalletActivity = {
+  wallet: string
+  swaps: WalletSwapRecord[]
+  primitives: PrimitiveActivity[]
+  truncated: boolean
+  syncedAt: number
+}
+
+const SPOT_ROUTES: SpotRoute[] = ['batch', 'dlmm', 'rfq', 'stableswap']
+
+// First data byte of the programs' instructions.
+export const BATCH_CLEAR_EPOCH = 7
+export const BATCH_CLAIM = 8
+export const RFQ_CREATE_REQUEST = [1, 6]
+export const RFQ_SETTLE_REQUEST = 4
+/** Instructions that pay the trader in the transaction that takes the payment. */
+export const SWAP_INSTRUCTIONS: Record<SpotRoute, number[]> = {
+  batch: [],
+  dlmm: [7],
+  rfq: [],
+  stableswap: [4, 5, 6],
+}
+
+const BATCH_SIDE_SELL = 0
+/** Base58 of two zero bytes: the cancelled flag and the claimed flag after it. */
+const NOT_CANCELLED_NOT_CLAIMED = '11'
+export const RFQ_REQUEST_STATUS_OFFSET = 186
+const RFQ_STATUS_SETTLED = 3
+/** Each settled request costs a history lookup, so only the latest are read. */
+const RFQ_MAX_LOOKUPS = 20
+const RFQ_REQUEST_SCAN_LIMIT = 20
+const RPC_MAX_ACCOUNTS = 100
+const MINT_DECIMALS_OFFSET = 44
 
 const INTERVAL_SECONDS: Record<CandleInterval, number> = {
   '1m': 60,
@@ -55,6 +154,10 @@ const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ
 const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
 const CLUSTER_HEALTH_CACHE_TTL_MS = 5_000
 
+function tokenLeg(mint: string, amount: bigint, decimals: number): TokenLeg {
+  return { mint, amount: Number(amount) / 10 ** decimals }
+}
+
 export class IndexerService {
   private readonly connection: Connection
   private readonly cache = new Map<string, CacheEntry<unknown>>()
@@ -63,13 +166,14 @@ export class IndexerService {
   private readonly quoteMint: string | null
 
   constructor(private readonly config: Config) {
-    this.connection = new Connection(config.rpcEndpoint, 'confirmed')
+    this.connection = new SolanaConnection(config.rpcEndpoint, 'confirmed')
     this.routePrograms = {
       batch: config.batchAuctionProgramId?.toBase58() ?? null,
       dlmm: config.dlmmProgramId?.toBase58() ?? null,
       rfq: config.rfqProgramId?.toBase58() ?? null,
+      stableswap: config.stableswapProgramId?.toBase58() ?? null,
     }
-    this.quoteMint = config.ssMint?.toBase58() ?? null
+    this.quoteMint = config.xorMint?.toBase58() ?? null
   }
 
   async getClusterHealth(): Promise<{
@@ -390,7 +494,7 @@ export class IndexerService {
     let seen = false
     let delta = 0n
     for (let index = 0; index < tx.transaction.message.accountKeys.length; index += 1) {
-      if (this.accountAddressAt(tx, index) !== wallet) continue
+      if (addressText(tx.transaction.message.accountKeys[index]) !== wallet) continue
       const pre = tx.meta?.preBalances?.[index]
       const post = tx.meta?.postBalances?.[index]
       if (pre == null || post == null) continue
@@ -568,104 +672,83 @@ export class IndexerService {
     return fractionPart.length === 0 ? integerPart : `${integerPart}.${fractionPart}`
   }
 
-  async getWalletSwaps(walletAddress: string, marketKey?: string | null): Promise<WalletSwapsResponse> {
-    const wallet = new PublicKey(walletAddress)
-    const cacheKey = `wallet-swaps:${wallet.toBase58()}:${marketKey ?? ''}`
-    return this.memoize(cacheKey, async () => {
-      const signatures = await this.connection.getSignaturesForAddress(wallet, {
-        limit: this.config.accountScanLimit,
-      })
-      const parsedTransactions = await this.loadParsedTransactions(signatures.map((entry) => entry.signature))
-      const swaps = parsedTransactions
-        .map((tx) => this.extractWalletSwap(tx, wallet.toBase58()))
-        .filter((entry): entry is WalletSwapRecord => !!entry)
-        .filter((entry) => !marketKey || entry.marketKey === marketKey)
-        .sort((a, b) => b.timestamp - a.timestamp)
+  getCapabilities(): IndexerCapabilities {
+    return {
+      enabledRoutes: SPOT_ROUTES.filter((route) => this.routePrograms[route] !== null),
+      routePrograms: { ...this.routePrograms },
+      modulePrograms: {
+        farms: this.config.farmsProgramId?.toBase58() ?? null,
+        perps: this.config.perpsProgramId?.toBase58() ?? null,
+        options: this.config.optionsProgramId?.toBase58() ?? null,
+        primitives: this.config.primitivesProgramId?.toBase58() ?? null,
+        cover: this.config.coverProgramId?.toBase58() ?? null,
+        launchpad: this.config.launchpadProgramId?.toBase58() ?? null,
+      },
+      features: { primitiveHistory: this.config.primitivesProgramId !== null },
+      quoteMint: this.quoteMint,
+      limits: {
+        accountScanLimit: this.config.accountScanLimit,
+        marketScanLimit: this.config.marketScanLimit,
+        rpcBatchSize: this.config.rpcBatchSize,
+        rpcBatchConcurrency: this.config.rpcBatchConcurrency,
+        cacheTtlMs: this.config.cacheTtlMs,
+        cacheMaxEntries: this.config.cacheMaxEntries,
+      },
+      runtime: { cacheEntries: this.cache.size, inFlightRequests: this.inFlight.size },
+    }
+  }
 
-      return {
-        wallet: wallet.toBase58(),
-        total: swaps.length,
-        syncedAt: Math.floor(Date.now() / 1000),
-        swaps,
-      }
-    })
+  async getWalletSwaps(walletAddress: string, marketKey?: string | null): Promise<WalletSwapsResponse> {
+    const { wallet, swaps, syncedAt } = await this.walletActivity(walletAddress)
+    const selected = marketKey ? swaps.filter((entry) => entry.marketKey === marketKey) : swaps
+    return { wallet, total: selected.length, syncedAt, swaps: selected }
   }
 
   async getSpotPositions(walletAddress: string): Promise<SpotPositionsResponse> {
-    const swapsResponse = await this.getWalletSwaps(walletAddress)
-    const positions = this.summarizePositions(swapsResponse.swaps)
-    return {
-      wallet: swapsResponse.wallet,
-      total: positions.length,
-      syncedAt: swapsResponse.syncedAt,
-      positions,
-    }
+    const { wallet, swaps, syncedAt } = await this.walletActivity(walletAddress)
+    const positions = this.summarizePositions(swaps)
+    return { wallet, total: positions.length, syncedAt, positions }
   }
 
   async getPendingIntents(walletAddress: string, marketAddress?: string | null): Promise<PendingIntentsResponse> {
     const wallet = new PublicKey(walletAddress)
-    if (!this.config.batchAuctionProgramId || !marketAddress) {
+    return this.memoize(`pending-intents:${wallet.toBase58()}:${marketAddress ?? ''}`, async () => {
+      const program = this.config.batchAuctionProgramId
+      // An order stays pending until its owner claims or cancels it, however old its epoch is.
+      const accounts = program
+        ? await this.programAccounts(program, BATCH_INTENT_LEN, [
+            { offset: BATCH_INTENT_USER_OFFSET, bytes: wallet.toBase58() },
+            { offset: BATCH_INTENT_CANCELLED_OFFSET, bytes: NOT_CANCELLED_NOT_CLAIMED },
+            ...(marketAddress ? [{ offset: BATCH_INTENT_MARKET_OFFSET, bytes: marketAddress }] : []),
+          ])
+        : []
+      const intents = await Promise.all(accounts.map(async ({ data }): Promise<PendingIntentSummary> => {
+        const intent = decodeIntent(data)
+        const intentMarket = intent.market.toBase58()
+        const market = await this.batchMarket(intentMarket)
+        const price = q64ToNumber(intent.priceQ64_64)
+        return {
+          id: `${wallet.toBase58()}:${intentMarket}:${intent.epoch}`,
+          marketAddress: intentMarket,
+          wallet: wallet.toBase58(),
+          epoch: intent.epoch.toString(),
+          side: intent.side === BATCH_SIDE_SELL ? 'sell' : 'buy',
+          amountIn: intent.amountIn.toString(),
+          minOut: intent.minOut.toString(),
+          filledIn: intent.filledIn.toString(),
+          amountOut: intent.amountOut.toString(),
+          refundIn: intent.refundIn.toString(),
+          priceQuote: price === null || !market ? null : price * market.priceScale,
+          cleared: intent.cleared,
+          cancelled: intent.cancelled,
+          claimed: intent.claimed,
+        }
+      }))
       return {
         wallet: wallet.toBase58(),
         marketAddress: marketAddress ?? null,
-        syncedAt: Math.floor(Date.now() / 1000),
-        intents: [],
-      }
-    }
-
-    const cacheKey = `pending-intents:${wallet.toBase58()}:${marketAddress}`
-    return this.memoize(cacheKey, async () => {
-      const market = new PublicKey(marketAddress)
-      const marketAccount = await this.withRpcRetry(() => this.connection.getAccountInfo(market, 'confirmed'), 'getAccountInfo')
-      if (!marketAccount) {
-        return {
-          wallet: wallet.toBase58(),
-          marketAddress,
-          syncedAt: Math.floor(Date.now() / 1000),
-          intents: [],
-        }
-      }
-
-      const marketConfig = decodeMarketConfig(Uint8Array.from(marketAccount.data))
-      const slot = BigInt(await this.withRpcRetry(() => this.connection.getSlot('confirmed'), 'getSlot'))
-      const currentEpoch = currentEpochForSlot(slot, marketConfig.scheduleStartSlot, marketConfig.auctionDurationSlots)
-      const epochs = [currentEpoch - 1n, currentEpoch, currentEpoch + 1n].filter((value) => value >= 0n)
-      const pdas = epochs.map((epoch) => batchIntentPda(this.config.batchAuctionProgramId as PublicKey, market, wallet, epoch))
-      const accounts = await this.withRpcRetry(
-        () => this.connection.getMultipleAccountsInfo(pdas, 'confirmed'),
-        'getMultipleAccountsInfo',
-      )
-      const intents: PendingIntentSummary[] = []
-
-      for (let index = 0; index < accounts.length; index += 1) {
-        const account = accounts[index]
-        const epoch = epochs[index]
-        if (!account || epoch == null) continue
-        const decoded = decodeIntent(Uint8Array.from(account.data))
-        if (decoded.cancelled || decoded.claimed) continue
-        intents.push({
-          id: `${wallet.toBase58()}:${market.toBase58()}:${epoch.toString()}`,
-          marketAddress: market.toBase58(),
-          wallet: wallet.toBase58(),
-          epoch: epoch.toString(),
-          side: decoded.side === 0 ? 'sell' : 'buy',
-          amountIn: decoded.amountIn.toString(),
-          minOut: decoded.minOut.toString(),
-          filledIn: decoded.filledIn.toString(),
-          amountOut: decoded.amountOut.toString(),
-          refundIn: decoded.refundIn.toString(),
-          priceQuote: this.q64ToNumber(decoded.priceQ64_64),
-          cleared: decoded.cleared,
-          cancelled: decoded.cancelled,
-          claimed: decoded.claimed,
-        })
-      }
-
-      return {
-        wallet: wallet.toBase58(),
-        marketAddress: market.toBase58(),
-        syncedAt: Math.floor(Date.now() / 1000),
-        intents: intents.sort((a, b) => Number(b.epoch) - Number(a.epoch)),
+        syncedAt: this.now(),
+        intents: intents.sort((a, b) => Number(BigInt(b.epoch) - BigInt(a.epoch)) || a.id.localeCompare(b.id)),
       }
     })
   }
@@ -675,111 +758,635 @@ export class IndexerService {
     interval: CandleInterval,
     limit: number,
   ): Promise<MarketCandlesResponse> {
-    const cacheKey = `market-candles:${marketAddress}:${interval}:${limit}`
-    return this.memoize(cacheKey, async () => {
-      const market = new PublicKey(marketAddress)
-      const marketAccount = await this.withRpcRetry(() => this.connection.getAccountInfo(market, 'confirmed'), 'getAccountInfo')
-      if (!marketAccount) {
-        return {
-          marketAddress,
-          marketKey: 'unknown',
-          interval,
-          syncedAt: Math.floor(Date.now() / 1000),
-          candles: [],
-        }
-      }
-
-      const marketConfig = decodeMarketConfig(Uint8Array.from(marketAccount.data))
-      const signatures = await this.withRpcRetry(
-        () => this.connection.getSignaturesForAddress(market, {
-          limit: this.config.marketScanLimit,
-        }),
-        'getSignaturesForAddress',
-      )
-      const parsedTransactions = await this.loadParsedTransactions(signatures.map((entry) => entry.signature))
-      const candles = this.aggregateVaultCandles(parsedTransactions, marketConfig.vaultToken.toBase58(), marketConfig.vaultXor.toBase58(), interval)
-        .slice(-limit)
-
+    return this.memoize(`market-candles:${marketAddress}:${interval}:${limit}`, async () => {
+      const market = await this.batchMarket(marketAddress)
       return {
         marketAddress,
-        marketKey: this.marketKeyFor(marketConfig.mintToken.toBase58(), marketConfig.mintXor.toBase58()),
+        marketKey: market?.marketKey ?? 'unknown',
         interval,
-        syncedAt: Math.floor(Date.now() / 1000),
-        candles,
+        syncedAt: this.now(),
+        candles: market
+          ? this.aggregateCandles(await this.marketAuctions(marketAddress, market), interval).slice(-limit)
+          : [],
       }
     })
   }
 
   async getMarketOverview(marketAddress: string): Promise<MarketOverview> {
-    const cacheKey = `market-overview:${marketAddress}`
-    return this.memoize(cacheKey, async () => {
-      const market = new PublicKey(marketAddress)
-      const marketAccount = await this.withRpcRetry(() => this.connection.getAccountInfo(market, 'confirmed'), 'getAccountInfo')
-      if (!marketAccount) {
-        return {
-          marketAddress,
-          marketKey: 'unknown',
-          assetMint: 'unknown',
-          quoteMint: 'unknown',
-          currentPriceQuote: null,
-          currentPriceUsd: null,
-          sessionHighQuote: null,
-          sessionLowQuote: null,
-          sessionChangePct: null,
-          demandSkewPct: null,
-          currentEpoch: null,
-          epochCleared: null,
-          totalTokenSupply: null,
-          totalTokenDemand: null,
-          totalTokenCleared: null,
-          syncedAt: Math.floor(Date.now() / 1000),
-        }
-      }
-
-      const marketConfig = decodeMarketConfig(Uint8Array.from(marketAccount.data))
-      const candlesResponse = await this.getMarketCandles(marketAddress, '1h', 48)
-      const first = candlesResponse.candles[0]
-      const last = candlesResponse.candles[candlesResponse.candles.length - 1]
-      const sessionHighQuote =
-        candlesResponse.candles.length > 0 ? Math.max(...candlesResponse.candles.map((entry) => entry.high)) : null
-      const sessionLowQuote =
-        candlesResponse.candles.length > 0 ? Math.min(...candlesResponse.candles.map((entry) => entry.low)) : null
-      const sessionChangePct =
-        first && last && first.open > 0 ? ((last.close - first.open) / first.open) * 100 : null
+    return this.memoize(`market-overview:${marketAddress}`, async () => {
+      const market = await this.batchMarket(marketAddress)
+      const { candles } = await this.getMarketCandles(marketAddress, '1h', 48)
+      const first = candles[0]
+      const last = candles[candles.length - 1]
+      const currentPriceQuote = last?.close ?? null
 
       let currentEpoch: bigint | null = null
-      let epochState: ReturnType<typeof decodeEpochState> | null = null
-
-      if (this.config.batchAuctionProgramId) {
+      let epochState: BatchEpochState | null = null
+      if (market) {
         const slot = BigInt(await this.withRpcRetry(() => this.connection.getSlot('confirmed'), 'getSlot'))
-        currentEpoch = currentEpochForSlot(slot, marketConfig.scheduleStartSlot, marketConfig.auctionDurationSlots)
-        const epochPda = batchEpochPda(this.config.batchAuctionProgramId, market, currentEpoch)
-        const epochAccount = await this.withRpcRetry(() => this.connection.getAccountInfo(epochPda, 'confirmed'), 'getAccountInfo')
-        if (epochAccount) {
-          epochState = decodeEpochState(Uint8Array.from(epochAccount.data))
+        currentEpoch = currentEpochForSlot(slot, market.config.scheduleStartSlot, market.config.auctionDurationSlots)
+        if (currentEpoch !== null) {
+          const [epochAccount] = await this.loadAccounts([
+            batchEpochPda(market.program, new PublicKey(marketAddress), currentEpoch).toBase58(),
+          ])
+          if (epochAccount?.owner.equals(market.program)) epochState = decodeEpochState(epochAccount.data)
         }
       }
 
-      const currentPriceQuote = this.q64ToNumber(epochState?.priceQ64_64 ?? null) ?? last?.close ?? null
       return {
         marketAddress,
-        marketKey: this.marketKeyFor(marketConfig.mintToken.toBase58(), marketConfig.mintXor.toBase58()),
-        assetMint: marketConfig.mintToken.toBase58(),
-        quoteMint: marketConfig.mintXor.toBase58(),
+        marketKey: market?.marketKey ?? 'unknown',
+        assetMint: market?.config.mintToken.toBase58() ?? 'unknown',
+        quoteMint: market?.config.mintXor.toBase58() ?? 'unknown',
         currentPriceQuote,
-        currentPriceUsd: currentPriceQuote == null ? null : currentPriceQuote * this.config.quoteUsdRate,
-        sessionHighQuote,
-        sessionLowQuote,
-        sessionChangePct,
+        currentPriceUsd: this.usd(currentPriceQuote),
+        sessionHighQuote: last ? Math.max(...candles.map((entry) => entry.high)) : null,
+        sessionLowQuote: last ? Math.min(...candles.map((entry) => entry.low)) : null,
+        sessionChangePct: first && last && first.open > 0 ? ((last.close - first.open) / first.open) * 100 : null,
         demandSkewPct: epochState ? this.computeDemandSkew(epochState.totalTokenSupply, epochState.totalTokenDemand) : null,
         currentEpoch: currentEpoch?.toString() ?? null,
         epochCleared: epochState?.cleared ?? null,
         totalTokenSupply: epochState?.totalTokenSupply.toString() ?? null,
         totalTokenDemand: epochState?.totalTokenDemand.toString() ?? null,
         totalTokenCleared: epochState?.totalTokenCleared.toString() ?? null,
-        syncedAt: Math.floor(Date.now() / 1000),
+        syncedAt: this.now(),
       }
     })
+  }
+
+  async getPortfolio(walletAddress: string): Promise<PortfolioResponse> {
+    const wallet = new PublicKey(walletAddress)
+    return this.memoize(`portfolio:${wallet.toBase58()}`, async () => {
+      const { config } = this
+      const [activity, pending, farms, perps, options, primitives, cover, launchpad] = await Promise.all([
+        this.walletActivity(walletAddress),
+        this.getPendingIntents(walletAddress),
+        this.moduleSummary('farms', config.farmsProgramId, farmPositionLayout, wallet),
+        this.perpsSummary(wallet),
+        this.moduleSummary('options', config.optionsProgramId, optionsPositionLayout, wallet),
+        this.getPrimitivePositions(walletAddress),
+        this.moduleSummary('cover', config.coverProgramId, coverPositionLayout, wallet),
+        this.moduleSummary('launchpad', config.launchpadProgramId, launchpadPositionLayout, wallet),
+      ])
+      const positions = this.summarizePositions(activity.swaps)
+      const recentSwaps = activity.swaps.filter((entry) => entry.status === 'success')
+      const sum = (amounts: string[]) => amounts.reduce((total, amount) => total + BigInt(amount), 0n).toString()
+      const sumNumbers = (amounts: number[]) => amounts.reduce((total, amount) => total + amount, 0)
+
+      return {
+        wallet: wallet.toBase58(),
+        syncedAt: this.now(),
+        totals: {
+          spotPositions: positions.length,
+          pendingIntents: pending.intents.length,
+          recentSwaps: recentSwaps.length,
+          farmPositions: farms.total,
+          perpsPositions: perps.total,
+          optionsPositions: options.total,
+          primitivePositions: primitives.total,
+          coverPositions: cover.total,
+          launchpadPositions: launchpad.total,
+        },
+        spot: { positions, pendingIntents: pending.intents, recentSwaps },
+        farms,
+        perps,
+        options,
+        primitives: {
+          status: primitives.status,
+          total: primitives.total,
+          items: primitives.positions,
+          notices: primitives.notices,
+          recentActivity: activity.primitives,
+        },
+        cover,
+        launchpad,
+        risk: {
+          notices: [
+            ...(this.quoteMint ? [] : ['xor_mint_not_configured']),
+            ...(activity.truncated ? [`spot_history_limited_to_last_${config.accountScanLimit}_transactions`] : []),
+          ],
+          spotNotionalQuote: sumNumbers(positions.map((entry) => entry.qty * (entry.lastPriceQuote ?? 0))),
+          spotUnrealizedPnlQuote: sumNumbers(positions.map((entry) => entry.unrealizedPnlQuote)),
+          spotRealizedPnlQuote: sumNumbers(positions.map((entry) => entry.realizedPnlQuote)),
+          farmStakeAmount: sum(farms.items.map((entry) => entry.amount)),
+          perpsSignedBaseLots: sum(perps.items.map((entry) => entry.signedBaseLots)),
+          perpsRealizedPnlQuote: sum(perps.items.map((entry) => entry.realizedPnlQuote)),
+          optionsLongContracts: sum(options.items.map((entry) => entry.longContracts)),
+          optionsWriterContracts: sum(options.items.map((entry) => entry.writerContracts)),
+          primitiveSignedBaseLots: sum(primitives.positions.map((entry) => entry.signedBaseLots)),
+          primitiveRealizedPnlQuote: sum(primitives.positions.map((entry) => entry.realizedPnlQuote)),
+          primitiveSettledPayoutQuote: sum(primitives.positions.map((entry) => entry.settledPayoutQuote)),
+          coverNotionalQuote: sum(cover.items.filter(coverPositionLayout.isOpen).map((entry) => entry.notionalQuote)),
+          launchpadDepositedQuote: sum(
+            launchpad.items.filter((entry) => !entry.refundClaimed).map((entry) => entry.depositedQuote),
+          ),
+        },
+      }
+    })
+  }
+
+  async getPrimitivePositions(walletAddress: string): Promise<PrimitivePositionsResponse> {
+    const wallet = new PublicKey(walletAddress)
+    return this.memoize(`primitive-positions:${wallet.toBase58()}`, async () => {
+      const { status, total, items, notices } = await this.moduleSummary(
+        'primitives',
+        this.config.primitivesProgramId,
+        primitivePositionLayout,
+        wallet,
+      )
+      const markets = await this.loadPrimitiveMarkets(items.map((entry) => entry.market))
+      return {
+        status,
+        wallet: wallet.toBase58(),
+        total,
+        syncedAt: this.now(),
+        positions: items.map((entry) => primitivePositionItem(entry, markets.get(entry.market))),
+        notices,
+      }
+    })
+  }
+
+  async getPrimitiveMarkets(): Promise<PrimitiveMarketsResponse> {
+    return this.memoize('primitive-markets', async () => {
+      const program = this.config.primitivesProgramId
+      const accounts = program ? await this.programAccounts(program, PRIMITIVE_MARKET_LEN) : []
+      const markets = accounts
+        .map(({ address, data }) => ({ address, market: decodePrimitiveMarket(data) }))
+        .sort((a, b) => (a.market.marketId < b.market.marketId ? -1 : 1))
+        .map(({ address, market }) => primitiveMarketItem(address, market))
+      return {
+        status: program ? 'configured' : 'unconfigured',
+        total: markets.length,
+        syncedAt: this.now(),
+        markets,
+      }
+    })
+  }
+
+  async getPrimitiveMarketOverview(marketAddress: string): Promise<PrimitiveMarketOverviewResponse> {
+    return this.memoize(`primitive-market:${marketAddress}`, async () => {
+      const market = (await this.loadPrimitiveMarkets([marketAddress])).get(marketAddress)
+      return {
+        status: this.config.primitivesProgramId ? 'configured' : 'unconfigured',
+        marketAddress,
+        syncedAt: this.now(),
+        overview: market ? primitiveMarketOverview(marketAddress, market) : null,
+      }
+    })
+  }
+
+  async getPrimitiveWalletHistory(
+    walletAddress: string,
+    before: string | null,
+    limit: number,
+    marketAddress: string | null,
+  ): Promise<PrimitiveHistoryResponse> {
+    return this.primitiveHistory(
+      { wallet: walletAddress, marketAddress },
+      walletAddress,
+      before,
+      Math.min(limit, this.config.accountScanLimit),
+    )
+  }
+
+  async getPrimitiveMarketHistory(
+    marketAddress: string,
+    before: string | null,
+    limit: number,
+  ): Promise<PrimitiveHistoryResponse> {
+    return this.primitiveHistory(
+      { wallet: null, marketAddress },
+      marketAddress,
+      before,
+      Math.min(limit, this.config.marketScanLimit),
+    )
+  }
+
+  private async primitiveHistory(
+    filter: { wallet: string | null; marketAddress: string | null },
+    scannedAddress: string,
+    before: string | null,
+    scanLimit: number,
+  ): Promise<PrimitiveHistoryResponse> {
+    const cacheKey = `primitive-history:${filter.wallet ?? ''}:${filter.marketAddress ?? ''}:${before ?? ''}:${scanLimit}`
+    return this.memoize(cacheKey, async () => {
+      const configured = this.config.primitivesProgramId !== null
+      const { transactions, nextBefore } = configured
+        ? await this.scanTransactions(scannedAddress, scanLimit, before)
+        : { transactions: [], nextBefore: null }
+      const activities = await this.primitiveActivities(transactions, filter)
+      return {
+        status: configured ? 'configured' : 'unconfigured',
+        ...filter,
+        syncedAt: this.now(),
+        scanLimit,
+        before,
+        nextBefore,
+        hasMore: nextBefore !== null,
+        total: activities.length,
+        activities,
+        notices: configured ? [] : ['primitives_program_not_configured'],
+      }
+    })
+  }
+
+  private async primitiveActivities(
+    transactions: ParsedTransactionWithMeta[],
+    filter: { wallet: string | null; marketAddress: string | null },
+  ): Promise<PrimitiveActivity[]> {
+    if (!this.config.primitivesProgramId) return []
+    const program = new Set([this.config.primitivesProgramId.toBase58()])
+    const rows = transactions.flatMap((tx) =>
+      programInstructions(tx, program).flatMap(({ position, accounts, data }) => {
+        const instruction = decodePrimitiveInstruction(data, accounts)
+        if (!instruction) return []
+        if (filter.marketAddress && instruction.market !== filter.marketAddress) return []
+        if (filter.wallet && ![instruction.wallet, instruction.counterparty, ...accounts].includes(filter.wallet)) return []
+        return [{ tx, position, instruction }]
+      }),
+    )
+    const markets = await this.loadPrimitiveMarkets(rows.flatMap(({ instruction }) => instruction.market ?? []))
+    return rows.map(({ tx, position, instruction }) => {
+      const signature = tx.transaction.signatures[0] ?? 'unknown'
+      const error = transactionError(tx)
+      return primitiveActivity(
+        {
+          id: `${signature}:${position}`,
+          signature,
+          slot: tx.slot,
+          timestamp: tx.blockTime ?? 0,
+          status: error ? 'failed' : 'success',
+          error,
+        },
+        instruction,
+        markets.get(instruction.market ?? ''),
+      )
+    })
+  }
+
+  private async loadPrimitiveMarkets(addresses: string[]): Promise<Map<string, PrimitiveMarket>> {
+    const program = this.config.primitivesProgramId
+    const unique = program ? [...new Set(addresses)] : []
+    const accounts = await this.loadAccounts(unique)
+    return new Map(accounts.flatMap((account, index): Array<[string, PrimitiveMarket]> =>
+      account && account.owner.equals(program as PublicKey) && account.data.length === PRIMITIVE_MARKET_LEN
+        ? [[unique[index], decodePrimitiveMarket(account.data)]]
+        : []))
+  }
+
+  private async moduleSummary<T extends { id: string }>(
+    module: IndexerModule,
+    program: PublicKey | null,
+    layout: PositionLayout<T>,
+    wallet: PublicKey,
+  ): Promise<ModuleSummary<T>> {
+    if (!program) return { status: 'unconfigured', total: 0, items: [], notices: [`${module}_program_not_configured`] }
+    const accounts = await this.programAccounts(program, layout.size, [
+      { offset: layout.userOffset, bytes: wallet.toBase58() },
+      ...(layout.match ? [layout.match] : []),
+    ])
+    const all = accounts
+      .map(({ address, data }) => layout.decode(address, data))
+      .sort((a, b) => a.id.localeCompare(b.id))
+    const items = [...all.filter(layout.isOpen), ...all.filter((entry) => !layout.isOpen(entry))]
+    return { status: 'configured', total: items.length, items, notices: [] }
+  }
+
+  private async perpsSummary(wallet: PublicKey): Promise<ModuleSummary<PerpsPositionItem>> {
+    const program = this.config.perpsProgramId
+    if (!program) return this.moduleSummary('perps', null, perpsPositionLayout, wallet)
+    const riskEngine = await this.memoize('risk-engine', async () => {
+      const [account] = await this.loadAccounts([perpsConfigAddress(program).toBase58()])
+      return account?.owner.equals(program) ? riskEngineFromPerpsConfig(account.data) : null
+    })
+    if (!riskEngine) return { status: 'configured', total: 0, items: [], notices: ['perps_not_initialized'] }
+    return this.moduleSummary('perps', riskEngine, perpsPositionLayout, wallet)
+  }
+
+  /** Everything read from a wallet's recent transactions, so that they are fetched once. */
+  private walletActivity(walletAddress: string): Promise<WalletActivity> {
+    const wallet = new PublicKey(walletAddress).toBase58()
+    return this.memoize(`wallet-activity:${wallet}`, async () => {
+      const configured = this.config.primitivesProgramId || SPOT_ROUTES.some((route) => this.routePrograms[route])
+      const { transactions, nextBefore } = configured
+        ? await this.scanTransactions(wallet, this.config.accountScanLimit)
+        : { transactions: [], nextBefore: null }
+      const [swaps, primitives] = await Promise.all([
+        this.walletSwaps(transactions, wallet),
+        this.primitiveActivities(transactions, { wallet, marketAddress: null }),
+      ])
+      return { wallet, swaps, primitives, truncated: nextBefore !== null, syncedAt: this.now() }
+    })
+  }
+
+  private async walletSwaps(transactions: ParsedTransactionWithMeta[], wallet: string): Promise<WalletSwapRecord[]> {
+    const { batch, rfq } = this.routePrograms
+    const programs = new Set(Object.values(this.routePrograms).filter((id): id is string => id !== null))
+    const claims: BatchClaim[] = []
+    const requests = new Set<string>()
+    const swaps = new Map<string, WalletSwapRecord>()
+
+    for (const tx of transactions) {
+      for (const instruction of programInstructions(tx, programs)) {
+        const { programId, data, accounts } = instruction
+        const route = SPOT_ROUTES.find((name) => this.routePrograms[name] === programId) as SpotRoute
+        if (SWAP_INSTRUCTIONS[route].includes(data[0])) {
+          const swap = this.balanceSwap(tx, route, wallet, accounts[0] === wallet)
+          if (swap && !swaps.has(swap.id)) swaps.set(swap.id, swap)
+        }
+        if (programId === rfq && data[0] === RFQ_SETTLE_REQUEST) {
+          const swap = this.rfqSettlement(tx, accounts, wallet)
+          if (swap) swaps.set(swap.id, swap)
+        }
+        if (tx.meta?.err || accounts[0] !== wallet) continue
+        if (programId === batch && data[0] === BATCH_CLAIM) claims.push({ tx, accounts })
+        if (programId === rfq && RFQ_CREATE_REQUEST.includes(data[0]) && accounts[3]) requests.add(accounts[3])
+      }
+    }
+
+    const [batchFills, rfqFills] = await Promise.all([this.batchFills(claims), this.rfqFills([...requests], wallet)])
+    for (const swap of [...batchFills, ...rfqFills]) swaps.set(swap.id, swap)
+    return [...swaps.values()].sort((a, b) => b.timestamp - a.timestamp || b.slot - a.slot)
+  }
+
+  /** A swap that pays and receives in one transaction, read from the wallet's balances. */
+  private balanceSwap(
+    tx: ParsedTransactionWithMeta,
+    route: SpotRoute,
+    wallet: string,
+    isTrader: boolean,
+  ): WalletSwapRecord | null {
+    if (tx.meta?.err) return isTrader ? this.swapRecord(tx, route, null, null) : null
+    const legs = this.walletTokenBalanceChanges(tx, wallet)
+      .map((change) => tokenLeg(change.mint, BigInt(change.amountDelta), change.decimals))
+      .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))
+    const pay = legs.find((leg) => leg.amount < 0)
+    const receive = legs.find((leg) => leg.amount > 0)
+    // A wallet that only paid or only received was not the trader.
+    return pay && receive ? this.swapRecord(tx, route, { ...pay, amount: -pay.amount }, receive) : null
+  }
+
+  /**
+   * A batch order pays when it is submitted and receives when it is claimed. The
+   * order account keeps both amounts after the claim.
+   */
+  private async batchFills(claims: BatchClaim[]): Promise<WalletSwapRecord[]> {
+    const orders = await this.loadAccounts(claims.map(({ accounts }) => accounts[4]))
+    return claims.flatMap(({ tx, accounts }, index) => {
+      const order = orders[index]
+      const token = tokenAccountChange(tx, accounts[8])
+      const xor = tokenAccountChange(tx, accounts[9])
+      if (!order || !token || !xor) return []
+      const intent = decodeIntent(order.data)
+      // An order without a fill was refunded in full.
+      if (intent.amountOut === 0n) return []
+      const [paid, received] = intent.side === BATCH_SIDE_SELL ? [token, xor] : [xor, token]
+      return this.swapRecord(
+        tx,
+        'batch',
+        tokenLeg(paid.mint, intent.amountIn - intent.refundIn, paid.decimals),
+        tokenLeg(received.mint, intent.amountOut, received.decimals),
+        accounts[4],
+      )
+    })
+  }
+
+  /**
+   * An RFQ trade from the transaction that settled it. Both sides paid before: the requester
+   * with the request and the maker with the quote, so their balances do not show a swap here.
+   * A maker that quoted before quotes were paid in advance pays now, from its own account.
+   */
+  private rfqSettlement(tx: ParsedTransactionWithMeta, accounts: string[], wallet: string): WalletSwapRecord | null {
+    // Anyone may settle. The maker is named only when somebody else does.
+    const [caller, , , request, vault, makerReceives, makerPays, requesterReceives, , maker = caller] = accounts
+    const isRequester = tokenAccountOwner(tx, requesterReceives) === wallet
+    if (!isRequester && wallet !== maker) return null
+    if (tx.meta?.err) return wallet === caller ? this.swapRecord(tx, 'rfq', null, null, request) : null
+    const offered = tokenTransfer(tx, vault, makerReceives)
+    const quoted = tokenTransfer(tx, makerPays, requesterReceives)
+    if (!offered || !quoted) return null
+    const [paid, received] = isRequester ? [offered, quoted] : [quoted, offered]
+    return this.swapRecord(
+      tx,
+      'rfq',
+      tokenLeg(paid.mint, paid.amount, paid.decimals),
+      tokenLeg(received.mint, received.amount, received.decimals),
+      request,
+    )
+  }
+
+  /**
+   * The transaction that settles a request need not name the requester. It is
+   * found through the request account.
+   */
+  private async rfqFills(requests: string[], wallet: string): Promise<WalletSwapRecord[]> {
+    const program = new Set([this.routePrograms.rfq ?? ''])
+    const accounts = await this.loadAccounts(requests)
+    // A closed request leaves no account, but its transactions remain.
+    const settled = requests
+      .filter((_, index) => {
+        const status = accounts[index]?.data[RFQ_REQUEST_STATUS_OFFSET]
+        return status === undefined || status === RFQ_STATUS_SETTLED
+      })
+      .slice(0, RFQ_MAX_LOOKUPS)
+    const fills = await this.mapBounded(settled, async (request) => {
+      const { transactions } = await this.scanTransactions(request, RFQ_REQUEST_SCAN_LIMIT)
+      return transactions.flatMap((tx) =>
+        programInstructions(tx, program).flatMap(({ data, accounts: named }) => {
+          if (tx.meta?.err || data[0] !== RFQ_SETTLE_REQUEST || named[3] !== request) return []
+          return this.rfqSettlement(tx, named, wallet) ?? []
+        }),
+      )
+    })
+    return fills.flat()
+  }
+
+  private swapRecord(
+    tx: ParsedTransactionWithMeta,
+    route: SpotRoute,
+    pay: TokenLeg | null,
+    receive: TokenLeg | null,
+    order?: string,
+  ): WalletSwapRecord {
+    const signature = tx.transaction.signatures[0] ?? 'unknown'
+    const side = pay && pay.mint === this.quoteMint ? 'buy' : receive && receive.mint === this.quoteMint ? 'sell' : 'swap'
+    const [asset, quote] = side === 'buy' ? [receive, pay] : side === 'sell' ? [pay, receive] : [null, null]
+    const priceQuote = asset && quote && asset.amount > 0 ? quote.amount / asset.amount : null
+    const notionalQuote = quote?.amount ?? null
+    return {
+      id: [signature, route, order].filter(Boolean).join(':'),
+      signature,
+      slot: tx.slot,
+      timestamp: tx.blockTime ?? 0,
+      status: tx.meta?.err ? 'failed' : 'success',
+      route,
+      marketKey: asset && quote ? this.marketKeyFor(asset.mint, quote.mint) : this.marketKeyFor(pay?.mint, receive?.mint),
+      assetMint: asset?.mint ?? null,
+      quoteMint: quote?.mint ?? null,
+      payMint: pay?.mint ?? null,
+      receiveMint: receive?.mint ?? null,
+      payAmount: pay?.amount ?? null,
+      receiveAmount: receive?.amount ?? null,
+      side,
+      qty: asset?.amount ?? null,
+      priceQuote,
+      notionalQuote,
+      priceUsd: this.usd(priceQuote),
+      notionalUsd: this.usd(notionalQuote),
+    }
+  }
+
+  private summarizePositions(swaps: WalletSwapRecord[]): SpotPositionSummary[] {
+    const grouped = new Map<string, SpotPositionSummary>()
+
+    // RPC history is newest first; cost basis must consume trades in ledger order.
+    for (const swap of [...swaps].sort((a, b) => a.timestamp - b.timestamp || a.slot - b.slot)) {
+      if (swap.status !== 'success' || !swap.assetMint || !swap.quoteMint || swap.side === 'swap') continue
+      let summary = grouped.get(swap.marketKey)
+      if (!summary) {
+        summary = {
+          marketKey: swap.marketKey,
+          assetMint: swap.assetMint,
+          quoteMint: swap.quoteMint,
+          qty: 0,
+          avgEntryQuote: null,
+          avgEntryUsd: null,
+          lastPriceQuote: null,
+          lastPriceUsd: null,
+          realizedPnlQuote: 0,
+          realizedPnlUsd: null,
+          unrealizedPnlQuote: 0,
+          unrealizedPnlUsd: null,
+          buyQty: 0,
+          sellQty: 0,
+          routeCounts: { batch: 0, dlmm: 0, rfq: 0, stableswap: 0 },
+          lastTimestamp: 0,
+        }
+        grouped.set(swap.marketKey, summary)
+      }
+
+      summary.routeCounts[swap.route] += 1
+      summary.lastTimestamp = Math.max(summary.lastTimestamp, swap.timestamp)
+      if (swap.priceQuote != null) summary.lastPriceQuote = swap.priceQuote
+
+      if (swap.side === 'buy' && swap.qty != null && swap.notionalQuote != null) {
+        const existingCost = (summary.avgEntryQuote ?? 0) * summary.qty
+        summary.qty += swap.qty
+        summary.buyQty += swap.qty
+        summary.avgEntryQuote = summary.qty > 0 ? (existingCost + swap.notionalQuote) / summary.qty : null
+        continue
+      }
+
+      if (swap.side === 'sell' && swap.qty != null && swap.notionalQuote != null) {
+        // Tokens that arrived by transfer, or before the scanned history, have no
+        // known cost. Their proceeds are not a profit.
+        const qtySold = Math.min(summary.qty, swap.qty)
+        summary.sellQty += swap.qty
+        if (qtySold > 0) {
+          summary.realizedPnlQuote += qtySold * (swap.notionalQuote / swap.qty - (summary.avgEntryQuote ?? 0))
+        }
+        summary.qty -= qtySold
+        if (summary.qty === 0) {
+          summary.avgEntryQuote = null
+        }
+      }
+    }
+
+    const positions = [...grouped.values()].map((entry) => {
+      const unrealizedQuote =
+        entry.qty > 0 && entry.avgEntryQuote != null && entry.lastPriceQuote != null
+          ? entry.qty * (entry.lastPriceQuote - entry.avgEntryQuote)
+          : 0
+      entry.unrealizedPnlQuote = unrealizedQuote
+      entry.lastPriceUsd = this.usd(entry.lastPriceQuote)
+      entry.avgEntryUsd = this.usd(entry.avgEntryQuote)
+      entry.realizedPnlUsd = this.usd(entry.realizedPnlQuote)
+      entry.unrealizedPnlUsd = this.usd(unrealizedQuote)
+      return entry
+    })
+
+    return positions.sort((a, b) => b.lastTimestamp - a.lastTimestamp)
+  }
+
+  /** Null for an address that is not a market of the configured batch program. */
+  private batchMarket(marketAddress: string): Promise<BatchMarket | null> {
+    return this.memoize(`batch-market:${marketAddress}`, async () => {
+      const program = this.config.batchAuctionProgramId
+      if (!program) return null
+      const [account] = await this.loadAccounts([marketAddress])
+      if (!account || !account.owner.equals(program) || account.data.length < BATCH_MARKET_MIN_LEN) return null
+      const config = decodeMarketConfig(account.data)
+      const mints = [config.mintToken.toBase58(), config.mintXor.toBase58()]
+      const [tokenDecimals, xorDecimals] = (await this.loadAccounts(mints)).map((mint) => {
+        if (!mint) throw new Error('invalid_solana_mint')
+        return readU8(mint.data, MINT_DECIMALS_OFFSET)
+      })
+      return {
+        program,
+        config,
+        marketKey: this.marketKeyFor(mints[0], mints[1]),
+        tokenUnit: 10 ** tokenDecimals,
+        priceScale: 10 ** (tokenDecimals - xorDecimals),
+      }
+    })
+  }
+
+  /**
+   * One trade per cleared auction. The vaults cannot price a market: orders pay
+   * into them and claims pay out of them in separate transactions.
+   */
+  private async marketAuctions(marketAddress: string, market: BatchMarket): Promise<MarketTrade[]> {
+    const program = new Set([market.program.toBase58()])
+    const { transactions } = await this.scanTransactions(marketAddress, this.config.marketScanLimit)
+    const clearedAt = new Map<string, number>()
+    for (const tx of transactions) {
+      if (tx.meta?.err || !tx.blockTime) continue
+      for (const { data, accounts } of programInstructions(tx, program)) {
+        // A call for an epoch that is already cleared succeeds and changes nothing, so the earliest one counts.
+        if (data[0] === BATCH_CLEAR_EPOCH && accounts[2] === marketAddress) {
+          clearedAt.set(accounts[4], Math.min(tx.blockTime, clearedAt.get(accounts[4]) ?? Infinity))
+        }
+      }
+    }
+    const epochs = await this.loadAccounts([...clearedAt.keys()])
+    return [...clearedAt.values()]
+      .flatMap((timestamp, index): MarketTrade[] => {
+        const account = epochs[index]
+        const epoch = account ? decodeEpochState(account.data) : null
+        const price = epoch ? q64ToNumber(epoch.priceQ64_64) : null
+        if (!epoch?.cleared || epoch.totalTokenCleared === 0n || price === null) return []
+        const volumeBase = Number(epoch.totalTokenCleared) / market.tokenUnit
+        return [{ timestamp, epoch: epoch.epoch, price: price * market.priceScale, volumeBase }]
+      })
+      .sort((a, b) => a.timestamp - b.timestamp || Number(a.epoch - b.epoch))
+  }
+
+  private aggregateCandles(trades: MarketTrade[], interval: CandleInterval): MarketCandle[] {
+    const candles = new Map<number, MarketCandle>()
+    const bucketSize = INTERVAL_SECONDS[interval]
+    for (const { timestamp, price, volumeBase } of trades) {
+      const ts = Math.floor(timestamp / bucketSize) * bucketSize
+      const candle = candles.get(ts) ?? {
+        ts,
+        open: price,
+        high: price,
+        low: price,
+        close: price,
+        volumeBase: 0,
+        volumeQuote: 0,
+        volumeUsd: null,
+        tradeCount: 0,
+      }
+      candle.high = Math.max(candle.high, price)
+      candle.low = Math.min(candle.low, price)
+      candle.close = price
+      candle.volumeBase += volumeBase
+      candle.volumeQuote += volumeBase * price
+      candle.volumeUsd = this.usd(candle.volumeQuote)
+      candle.tradeCount += 1
+      candles.set(ts, candle)
+    }
+    return [...candles.values()].sort((a, b) => a.ts - b.ts)
   }
 
   private async memoize<T>(key: string, resolver: () => Promise<T>, ttlMs = this.config.cacheTtlMs): Promise<T> {
@@ -789,10 +1396,7 @@ export class IndexerService {
     if (pending) return pending
     const operation = resolver()
       .then((value) => {
-        this.cache.set(key, {
-          value,
-          expiresAt: Date.now() + ttlMs,
-        })
+        this.remember(key, value, ttlMs)
         return value
       })
       .finally(() => {
@@ -800,6 +1404,17 @@ export class IndexerService {
       })
     this.inFlight.set(key, operation)
     return operation
+  }
+
+  private remember(key: string, value: unknown, ttlMs: number) {
+    const now = Date.now()
+    this.cache.delete(key)
+    if (this.cache.size >= this.config.cacheMaxEntries) {
+      for (const [other, entry] of this.cache) if (entry.expiresAt <= now) this.cache.delete(other)
+    }
+    // A Map keeps insertion order, so the first key is the oldest.
+    while (this.cache.size >= this.config.cacheMaxEntries) this.cache.delete(this.cache.keys().next().value as string)
+    this.cache.set(key, { value, expiresAt: now + ttlMs })
   }
 
   private async withRpcRetry<T>(operation: () => Promise<T>, label: string): Promise<T> {
@@ -825,10 +1440,10 @@ export class IndexerService {
       : null
     if (status != null) return status === 408 || status === 425 || status === 429 || status >= 500
 
-    const code = typeof (error as { code?: unknown })?.code === 'string'
-      ? (error as { code: string }).code
-      : null
-    if (code && ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED'].includes(code)) return true
+    // A rate limit on one call of a batch arrives inside a successful HTTP response.
+    const code = (error as { code?: unknown })?.code
+    if (code === 429) return true
+    if (typeof code === 'string' && ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED'].includes(code)) return true
 
     const message = error instanceof Error ? error.message.toLowerCase() : ''
     return message.includes('429') || message.includes('timeout') || message.includes('temporarily unavailable')
@@ -846,316 +1461,77 @@ export class IndexerService {
   }
 
   private async loadParsedTransactions(signatures: string[]): Promise<ParsedTransactionWithMeta[]> {
-    if (signatures.length === 0) return []
-    const parsed = await this.withRpcRetry(
-      () => this.connection.getParsedTransactions(signatures, {
-        commitment: 'confirmed',
-        maxSupportedTransactionVersion: 0,
-      }),
+    const batches = Array.from({ length: Math.ceil(signatures.length / this.config.rpcBatchSize) }, (_, index) =>
+      signatures.slice(index * this.config.rpcBatchSize, (index + 1) * this.config.rpcBatchSize))
+    const parsed = await this.mapBounded(batches, (batch) => this.withRpcRetry(
+      () => this.connection.getParsedTransactions(batch, { commitment: 'confirmed' }),
       'getParsedTransactions',
+    ))
+    return parsed.flat().filter((entry): entry is ParsedTransactionWithMeta => !!entry)
+  }
+
+  /** The latest transactions of an address, newest first. */
+  private async scanTransactions(address: string, limit: number, before: string | null = null) {
+    const signatures = await this.withRpcRetry(
+      () => this.connection.getSignaturesForAddress(new PublicKey(address), { before: before ?? undefined, limit }),
+      'getSignaturesForAddress',
     )
-    return parsed.filter((entry): entry is ParsedTransactionWithMeta => !!entry)
-  }
-
-  private extractWalletSwap(tx: ParsedTransactionWithMeta, wallet: string): WalletSwapRecord | null {
-    const route = this.detectRoute(tx)
-    if (!route) return null
-
-    const status: 'success' | 'failed' = tx.meta?.err ? 'failed' : 'success'
-    const deltas = this.ownerMintDeltas(tx, wallet)
-    const negatives = [...deltas.entries()]
-      .map(([mint, value]) => ({ mint, value }))
-      .filter((entry) => entry.value < 0)
-      .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
-    const positives = [...deltas.entries()]
-      .map(([mint, value]) => ({ mint, value }))
-      .filter((entry) => entry.value > 0)
-      .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
-
-    const pay = negatives[0]
-    const receive = positives[0]
-
-    if (!pay && !receive) {
-      return {
-        id: `${tx.transaction.signatures[0] ?? 'unknown'}:${route}`,
-        signature: tx.transaction.signatures[0] ?? 'unknown',
-        slot: tx.slot,
-        timestamp: tx.blockTime ?? 0,
-        status,
-        route,
-        marketKey: 'unknown',
-        assetMint: null,
-        quoteMint: this.quoteMint,
-        payMint: null,
-        receiveMint: null,
-        payAmount: null,
-        receiveAmount: null,
-        side: 'swap',
-        qty: null,
-        priceQuote: null,
-        notionalQuote: null,
-        priceUsd: null,
-        notionalUsd: null,
-      }
-    }
-
-    const payMint = pay?.mint ?? null
-    const receiveMint = receive?.mint ?? null
-    const payAmount = pay ? Math.abs(pay.value) : null
-    const receiveAmount = receive ? receive.value : null
-
-    let assetMint: string | null = null
-    let quoteMint: string | null = null
-    let side: 'buy' | 'sell' | 'swap' = 'swap'
-    let qty: number | null = null
-    let notionalQuote: number | null = null
-
-    if (this.quoteMint && (payMint === this.quoteMint || receiveMint === this.quoteMint)) {
-      quoteMint = this.quoteMint
-      if (payMint === this.quoteMint && receiveMint) {
-        assetMint = receiveMint
-        side = 'buy'
-        qty = receiveAmount
-        notionalQuote = payAmount
-      } else if (receiveMint === this.quoteMint && payMint) {
-        assetMint = payMint
-        side = 'sell'
-        qty = payAmount
-        notionalQuote = receiveAmount
-      }
-    }
-
-    const marketKey = assetMint && quoteMint ? this.marketKeyFor(assetMint, quoteMint) : this.marketKeyFor(payMint, receiveMint)
-    const priceQuote =
-      qty != null && notionalQuote != null && qty > 0 ? notionalQuote / qty : null
-
     return {
-      id: `${tx.transaction.signatures[0] ?? 'unknown'}:${route}`,
-      signature: tx.transaction.signatures[0] ?? 'unknown',
-      slot: tx.slot,
-      timestamp: tx.blockTime ?? 0,
-      status,
-      route,
-      marketKey,
-      assetMint,
-      quoteMint,
-      payMint,
-      receiveMint,
-      payAmount,
-      receiveAmount,
-      side,
-      qty,
-      priceQuote,
-      notionalQuote,
-      priceUsd: priceQuote == null ? null : priceQuote * this.config.quoteUsdRate,
-      notionalUsd: notionalQuote == null ? null : notionalQuote * this.config.quoteUsdRate,
+      transactions: await this.loadParsedTransactions(signatures.map((entry) => entry.signature)),
+      nextBefore: signatures.length === limit ? signatures[limit - 1].signature : null,
     }
   }
 
-  private summarizePositions(swaps: WalletSwapRecord[]): SpotPositionSummary[] {
-    const grouped = new Map<string, SpotPositionSummary>()
-
-    // RPC history is newest first; cost basis must consume trades in ledger order.
-    for (const swap of [...swaps].sort((a, b) => a.timestamp - b.timestamp || a.slot - b.slot)) {
-      if (swap.status !== 'success' || !swap.assetMint || !swap.quoteMint || swap.side === 'swap') continue
-      let summary = grouped.get(swap.marketKey)
-      if (!summary) {
-        summary = {
-          marketKey: swap.marketKey,
-          assetMint: swap.assetMint,
-          quoteMint: swap.quoteMint,
-          qty: 0,
-          avgEntryQuote: null,
-          avgEntryUsd: null,
-          lastPriceQuote: null,
-          lastPriceUsd: null,
-          realizedPnlQuote: 0,
-          realizedPnlUsd: 0,
-          unrealizedPnlQuote: 0,
-          unrealizedPnlUsd: 0,
-          buyQty: 0,
-          sellQty: 0,
-          routeCounts: { batch: 0, dlmm: 0, rfq: 0 },
-          lastTimestamp: 0,
-        }
-        grouped.set(swap.marketKey, summary)
-      }
-
-      summary.routeCounts[swap.route] += 1
-      summary.lastTimestamp = Math.max(summary.lastTimestamp, swap.timestamp)
-      if (swap.priceQuote != null) {
-        summary.lastPriceQuote = swap.priceQuote
-        summary.lastPriceUsd = swap.priceQuote * this.config.quoteUsdRate
-      }
-
-      if (swap.side === 'buy' && swap.qty != null && swap.notionalQuote != null) {
-        const existingCost = (summary.avgEntryQuote ?? 0) * summary.qty
-        summary.qty += swap.qty
-        summary.buyQty += swap.qty
-        summary.avgEntryQuote = summary.qty > 0 ? (existingCost + swap.notionalQuote) / summary.qty : null
-        continue
-      }
-
-      if (swap.side === 'sell' && swap.qty != null && swap.notionalQuote != null) {
-        const avgEntry = summary.avgEntryQuote ?? 0
-        const qtySold = Math.min(summary.qty, swap.qty)
-        summary.sellQty += swap.qty
-        summary.realizedPnlQuote += swap.notionalQuote - qtySold * avgEntry
-        summary.qty = Math.max(0, summary.qty - qtySold)
-        if (summary.qty === 0) {
-          summary.avgEntryQuote = null
-        }
-      }
-    }
-
-    const positions = [...grouped.values()].map((entry) => {
-      const unrealizedQuote =
-        entry.qty > 0 && entry.avgEntryQuote != null && entry.lastPriceQuote != null
-          ? entry.qty * (entry.lastPriceQuote - entry.avgEntryQuote)
-          : 0
-      entry.avgEntryUsd = entry.avgEntryQuote == null ? null : entry.avgEntryQuote * this.config.quoteUsdRate
-      entry.realizedPnlUsd = entry.realizedPnlQuote * this.config.quoteUsdRate
-      entry.unrealizedPnlQuote = unrealizedQuote
-      entry.unrealizedPnlUsd = unrealizedQuote * this.config.quoteUsdRate
-      return entry
-    })
-
-    return positions.sort((a, b) => b.lastTimestamp - a.lastTimestamp)
+  private async loadAccounts(addresses: string[]): Promise<Array<AccountInfo<Buffer> | null>> {
+    const keys = addresses.map((address) => new PublicKey(address))
+    const batches = Array.from({ length: Math.ceil(keys.length / RPC_MAX_ACCOUNTS) }, (_, index) =>
+      keys.slice(index * RPC_MAX_ACCOUNTS, (index + 1) * RPC_MAX_ACCOUNTS))
+    return (await this.mapBounded(batches, (batch) => this.withRpcRetry(
+      () => this.connection.getMultipleAccountsInfo(batch, 'confirmed'),
+      'getMultipleAccountsInfo',
+    ))).flat()
   }
 
-  private aggregateVaultCandles(
-    transactions: ParsedTransactionWithMeta[],
-    baseVaultAddress: string,
-    quoteVaultAddress: string,
-    interval: CandleInterval,
-  ): MarketCandle[] {
-    const candles = new Map<number, MarketCandle>()
-    const bucketSize = INTERVAL_SECONDS[interval]
+  private async programAccounts(
+    program: PublicKey,
+    dataSize: number,
+    matches: Array<{ offset: number; bytes: string }> = [],
+  ): Promise<Array<{ address: string; data: Uint8Array }>> {
+    const accounts = await this.withRpcRetry(
+      () => this.connection.getProgramAccounts(program, {
+        commitment: 'confirmed',
+        filters: [{ dataSize }, ...matches.map((memcmp) => ({ memcmp }))],
+      }),
+      'getProgramAccounts',
+    )
+    return accounts.map(({ pubkey, account }) => ({ address: pubkey.toBase58(), data: account.data }))
+  }
 
-    // Open/close depend on chronology, independently of RPC response ordering.
-    for (const tx of [...transactions].sort((a, b) => (a.blockTime ?? 0) - (b.blockTime ?? 0) || a.slot - b.slot)) {
-      if (tx.meta?.err) continue
-      const baseDelta = this.tokenAccountDelta(tx, baseVaultAddress)
-      const quoteDelta = this.tokenAccountDelta(tx, quoteVaultAddress)
-      if (baseDelta == null || quoteDelta == null) continue
-      const volumeBase = Math.abs(baseDelta)
-      const volumeQuote = Math.abs(quoteDelta)
-      if (volumeBase <= 0 || volumeQuote <= 0) continue
-
-      const timestamp = tx.blockTime ?? 0
-      if (timestamp <= 0) continue
-      const bucket = Math.floor(timestamp / bucketSize) * bucketSize
-      const price = volumeQuote / volumeBase
-      const existing = candles.get(bucket)
-
-      if (!existing) {
-        candles.set(bucket, {
-          ts: bucket,
-          open: price,
-          high: price,
-          low: price,
-          close: price,
-          volumeBase,
-          volumeQuote,
-          volumeUsd: volumeQuote * this.config.quoteUsdRate,
-          tradeCount: 1,
-        })
-        continue
+  private async mapBounded<T, R>(items: T[], task: (item: T) => Promise<R>): Promise<R[]> {
+    const results = new Array<R>(items.length)
+    let next = 0
+    const worker = async () => {
+      while (next < items.length) {
+        const index = next
+        next += 1
+        results[index] = await task(items[index])
       }
-
-      existing.high = Math.max(existing.high, price)
-      existing.low = Math.min(existing.low, price)
-      existing.close = price
-      existing.volumeBase += volumeBase
-      existing.volumeQuote += volumeQuote
-      existing.volumeUsd = (existing.volumeUsd ?? 0) + volumeQuote * this.config.quoteUsdRate
-      existing.tradeCount += 1
     }
-
-    return [...candles.values()].sort((a, b) => a.ts - b.ts)
+    await Promise.all(Array.from({ length: Math.min(this.config.rpcBatchConcurrency, items.length) }, worker))
+    return results
   }
 
   private detectRoute(tx: ParsedTransactionWithMeta): SpotRoute | null {
     const programs = this.collectProgramIds(tx)
-    if (this.routePrograms.batch && programs.has(this.routePrograms.batch)) return 'batch'
-    if (this.routePrograms.dlmm && programs.has(this.routePrograms.dlmm)) return 'dlmm'
-    if (this.routePrograms.rfq && programs.has(this.routePrograms.rfq)) return 'rfq'
-    return null
+    return SPOT_ROUTES.find((route) => programs.has(this.routePrograms[route] ?? '')) ?? null
   }
 
   private collectProgramIds(tx: ParsedTransactionWithMeta): Set<string> {
-    const ids = new Set<string>()
-    const outerInstructions = tx.transaction.message.instructions ?? []
-    for (const instruction of outerInstructions as any[]) {
-      const id = this.programIdFromInstruction(instruction)
-      if (id) ids.add(id)
-    }
-    for (const inner of tx.meta?.innerInstructions ?? []) {
-      for (const instruction of (inner as any).instructions ?? []) {
-        const id = this.programIdFromInstruction(instruction)
-        if (id) ids.add(id)
-      }
-    }
-    return ids
-  }
-
-  private programIdFromInstruction(instruction: any): string | null {
-    const programId = instruction?.programId
-    if (programId && typeof programId.toBase58 === 'function') return programId.toBase58()
-    if (typeof programId === 'string') return programId
-    if (typeof instruction?.programIdIndex === 'number') return null
-    return null
-  }
-
-  private ownerMintDeltas(tx: ParsedTransactionWithMeta, wallet: string): Map<string, number> {
-    const before = this.ownerMintAmounts(tx.meta?.preTokenBalances ?? [], wallet)
-    const after = this.ownerMintAmounts(tx.meta?.postTokenBalances ?? [], wallet)
-    const mints = new Set([...before.keys(), ...after.keys()])
-    const deltas = new Map<string, number>()
-    for (const mint of mints) {
-      const delta = (after.get(mint) ?? 0) - (before.get(mint) ?? 0)
-      if (Math.abs(delta) < 1e-12) continue
-      deltas.set(mint, delta)
-    }
-    return deltas
-  }
-
-  private ownerMintAmounts(balances: TokenBalance[], wallet: string): Map<string, number> {
-    const totals = new Map<string, number>()
-    for (const balance of balances) {
-      if (balance.owner !== wallet) continue
-      const amount = Number.parseFloat(balance.uiTokenAmount.uiAmountString ?? '0')
-      totals.set(balance.mint, (totals.get(balance.mint) ?? 0) + (Number.isFinite(amount) ? amount : 0))
-    }
-    return totals
-  }
-
-  private tokenAccountDelta(tx: ParsedTransactionWithMeta, tokenAccountAddress: string): number | null {
-    const before = this.tokenAccountAmounts(tx, tx.meta?.preTokenBalances ?? []).get(tokenAccountAddress) ?? 0
-    const after = this.tokenAccountAmounts(tx, tx.meta?.postTokenBalances ?? []).get(tokenAccountAddress) ?? 0
-    const delta = after - before
-    return Math.abs(delta) < 1e-12 ? null : delta
-  }
-
-  private tokenAccountAmounts(tx: ParsedTransactionWithMeta, balances: TokenBalance[]): Map<string, number> {
-    const totals = new Map<string, number>()
-    for (const balance of balances) {
-      const tokenAccountAddress = this.accountAddressAt(tx, balance.accountIndex)
-      if (!tokenAccountAddress) continue
-      const amount = Number.parseFloat(balance.uiTokenAmount.uiAmountString ?? '0')
-      totals.set(tokenAccountAddress, Number.isFinite(amount) ? amount : 0)
-    }
-    return totals
-  }
-
-  private accountAddressAt(tx: ParsedTransactionWithMeta, index: number): string | null {
-    const account = tx.transaction.message.accountKeys[index] as any
-    if (!account) return null
-    if (typeof account === 'string') return account
-    if (typeof account.pubkey === 'string') return account.pubkey
-    if (account.pubkey && typeof account.pubkey.toBase58 === 'function') return account.pubkey.toBase58()
-    if (typeof account.toBase58 === 'function') return account.toBase58()
-    return null
+    const instructions = [
+      ...(tx.transaction.message.instructions ?? []),
+      ...(tx.meta?.innerInstructions ?? []).flatMap((inner) => inner.instructions ?? []),
+    ]
+    return new Set(instructions.flatMap((instruction) => addressText(instruction?.programId) ?? []))
   }
 
   private computeDemandSkew(totalSupply: bigint, totalDemand: bigint): number | null {
@@ -1166,16 +1542,15 @@ export class IndexerService {
     return (demand / total) * 100
   }
 
-  private marketKeyFor(assetMint: string | null, quoteMint: string | null): string {
+  private marketKeyFor(assetMint: string | null | undefined, quoteMint: string | null | undefined): string {
     return `${assetMint ?? 'unknown'}::${quoteMint ?? 'unknown'}`
   }
 
-  private q64ToNumber(value: bigint | null | undefined): number | null {
-    if (value == null || value <= 0n) return null
-    const q64 = 1n << 64n
-    const intPart = value / q64
-    if (intPart > BigInt(Number.MAX_SAFE_INTEGER)) return Number.MAX_SAFE_INTEGER
-    const fractional = Number((value % q64) * 1_000_000n / q64) / 1_000_000
-    return Number(intPart) + fractional
+  private usd(quote: number | null): number | null {
+    return quote === null || this.config.quoteUsdRate === null ? null : quote * this.config.quoteUsdRate
+  }
+
+  private now(): number {
+    return Math.floor(Date.now() / 1000)
   }
 }

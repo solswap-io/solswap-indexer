@@ -29,6 +29,28 @@ const requiredEnv: Array<[string, string]> = [
   ['LOG_LEVEL', 'info'],
 ]
 
+/** Settings that the operator chooses, which the container only sees when Compose names them. */
+const operatorSettings = [
+  'BATCH_AUCTION_PROGRAM_ID',
+  'DLMM_PROGRAM_ID',
+  'RFQ_PROGRAM_ID',
+  'STABLESWAP_PROGRAM_ID',
+  'FARMS_PROGRAM_ID',
+  'PERPS_PROGRAM_ID',
+  'OPTIONS_PROGRAM_ID',
+  'PRIMITIVES_PROGRAM_ID',
+  'COVER_PROGRAM_ID',
+  'LAUNCHPAD_PROGRAM_ID',
+  'XOR_MINT',
+  'QUOTE_USD_RATE',
+  'ACCOUNT_SCAN_LIMIT',
+  'MARKET_SCAN_LIMIT',
+  'RPC_BATCH_SIZE',
+  'RPC_BATCH_CONCURRENCY',
+  'CACHE_TTL_MS',
+  'CACHE_MAX_ENTRIES',
+]
+
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const readText = (root: string, relativePath: string) => readFileSync(join(root, relativePath), 'utf8')
@@ -101,6 +123,10 @@ export function validateDeploymentManifest(root = process.cwd()) {
     [/RATE_LIMIT_GLOBAL_MAX:\s*"10000"/, 'Production Compose must configure the global rate bucket.'],
   ] as Array<[RegExp, string]>) {
     assert.match(productionCompose, pattern, message)
+  }
+
+  for (const key of operatorSettings) {
+    assert.match(productionCompose, new RegExp(`^ {6}${key}:$`, 'm'), `Production Compose must pass ${key} to the container.`)
   }
 
   for (const [key, value] of requiredEnv) {
@@ -319,6 +345,13 @@ const main = () => {
       [PRODUCTION_COMPOSE]: actualFiles[PRODUCTION_COMPOSE].replace('      RATE_LIMIT_GLOBAL_MAX: "10000"\n', ''),
     },
     /must configure the global rate bucket/,
+  )
+  assertRejectsFixture(
+    {
+      ...actualFiles,
+      [PRODUCTION_COMPOSE]: actualFiles[PRODUCTION_COMPOSE].replace('      PERPS_PROGRAM_ID:\n', ''),
+    },
+    /must pass PERPS_PROGRAM_ID to the container/,
   )
   assertRejectsFixture(
     {

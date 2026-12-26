@@ -30,6 +30,7 @@ type HealthInfo = {
   genesisHash?: unknown
   latestSlot?: unknown
   syncedAt?: unknown
+  capabilities?: unknown
 }
 
 type FetchLike = (input: URL, init?: RequestInit) => Promise<Response>
@@ -53,11 +54,11 @@ const MAX_HEALTH_AGE_SEC = 3_600
 const FUTURE_TIMESTAMP_TOLERANCE_SEC = 30
 const JSON_CONTENT_TYPE = /^application\/(?:json|[a-z0-9!#$&^_.+-]+\+json)(?:\s*;\s*[a-z0-9!#$%&'*+.^_`|~-]+\s*=\s*(?:[a-z0-9!#$%&'*+.^_`|~-]+|"[^"\r\n]*"))*\s*$/i
 const SOLSWAP_HEALTH_DEPLOYMENT_HINT =
-  `Production health must expose ok=true, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, network=mainnet, genesisHash=${SOLANA_MAINNET_GENESIS_HASH}, a positive latestSlot, and a fresh syncedAt from live RPC. Deploy the current solswap-indexer image to si.soramitsu.io.`
+  `Production health must expose ok=true, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, network=mainnet, genesisHash=${SOLANA_MAINNET_GENESIS_HASH}, a positive latestSlot, a fresh syncedAt from live RPC, and the capabilities object. Deploy the current solswap-indexer image to si.soramitsu.io.`
 const SOLSWAP_SERVICE_INFO_DEPLOYMENT_HINT =
   'Production service-info must expose schemaVersion=1, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, network=mainnet, publicBaseUrl=https://si.soramitsu.io, readOnly=true, and endpoints.openapi=/api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to si.soramitsu.io.'
 const SOLSWAP_OPENAPI_DEPLOYMENT_HINT =
-  'Production OpenAPI must expose title Solswap Indexer API and required Solana wallet routes at /api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to si.soramitsu.io.'
+  'Production OpenAPI must expose title Solswap Indexer API and required Solana wallet and Solswap web app routes at /api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to si.soramitsu.io.'
 
 export function normalizeBaseUrl(value: string): URL {
   const url = new URL(value)
@@ -386,6 +387,10 @@ export async function runProductionSmoke(
     )
   }
 
+  if (!health.capabilities || typeof health.capabilities !== 'object') {
+    throw new Error(`health capabilities must be an object; received ${formatValue(health.capabilities)}. ${SOLSWAP_HEALTH_DEPLOYMENT_HINT}`)
+  }
+
   const serviceInfo = await fetchJson(baseUrl, '/api/indexer/v1/service-info', requestOptions) as ServiceInfo
   assertServiceInfoField(serviceInfo.serviceId, 'si.soramitsu.io', 'service-info serviceId must be si.soramitsu.io')
   assertServiceInfoField(serviceInfo.schemaVersion, 1, 'service-info schemaVersion must be 1')
@@ -413,6 +418,12 @@ export async function runProductionSmoke(
   assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/txs')
   assertOpenApiPath(spec, '/api/indexer/v1/tokens/{mint}/metadata')
   assertOpenApiPath(spec, '/api/indexer/v1/tokens/metadata')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/portfolio')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/primitives')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/primitives/history')
+  assertOpenApiPath(spec, '/api/indexer/v1/primitives/markets')
+  assertOpenApiPath(spec, '/api/indexer/v1/primitives/markets/{marketAddress}/overview')
+  assertOpenApiPath(spec, '/api/indexer/v1/primitives/markets/{marketAddress}/history')
 
   process.stdout.write(`solswap production smoke ok: ${baseUrl.toString()}\n`)
 }

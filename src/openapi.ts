@@ -1,17 +1,30 @@
 import { SOLANA_MAINNET_GENESIS_HASH } from './solanaIdentity'
 
+const spotRoute = { type: 'string', enum: ['batch', 'dlmm', 'rfq', 'stableswap'] }
+const moduleStatus = { type: 'string', enum: ['configured', 'unconfigured'] }
+
+const addressParameter = (name: string) => ({ name, in: 'path', required: true, schema: { type: 'string' } })
+const historyParameters = [
+  { name: 'before', in: 'query', required: false, schema: { type: 'string' } },
+  { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 250 } },
+]
+const jsonResponse = (description: string, schema?: string) => ({
+  description,
+  ...(schema ? { content: { 'application/json': { schema: { $ref: `#/components/schemas/${schema}` } } } } : {}),
+})
+
 export const openApiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'Solswap Indexer API',
-    version: '0.2.0',
+    version: '0.3.0',
     description: 'Read-only Solana wallet and Solswap analytics indexer API.',
   },
   components: {
     schemas: {
       HealthResponse: {
         type: 'object',
-        required: ['ok', 'serviceId', 'ecosystem', 'chainId', 'network', 'genesisHash', 'latestSlot', 'syncedAt'],
+        required: ['ok', 'serviceId', 'ecosystem', 'chainId', 'network', 'genesisHash', 'latestSlot', 'syncedAt', 'capabilities'],
         properties: {
           ok: { type: 'boolean', enum: [true] },
           serviceId: { type: 'string', enum: ['si.soramitsu.io'] },
@@ -21,6 +34,73 @@ export const openApiSpec = {
           genesisHash: { type: 'string', enum: [SOLANA_MAINNET_GENESIS_HASH] },
           latestSlot: { type: 'integer', minimum: 1 },
           syncedAt: { type: 'integer' },
+          capabilities: { $ref: '#/components/schemas/Capabilities' },
+        },
+      },
+      Capabilities: {
+        type: 'object',
+        description: 'What this deployment is configured to index.',
+        required: ['enabledRoutes', 'routePrograms', 'modulePrograms', 'features', 'quoteMint', 'limits', 'runtime'],
+        properties: {
+          enabledRoutes: { type: 'array', items: spotRoute },
+          routePrograms: { type: 'object', additionalProperties: { type: 'string', nullable: true } },
+          modulePrograms: { type: 'object', additionalProperties: { type: 'string', nullable: true } },
+          features: { type: 'object', additionalProperties: { type: 'boolean' } },
+          quoteMint: { type: 'string', nullable: true, description: 'The XOR mint, in which every market is quoted.' },
+          limits: { type: 'object', additionalProperties: { type: 'integer' } },
+          runtime: { type: 'object', additionalProperties: { type: 'integer' } },
+        },
+      },
+      ModuleSummary: {
+        type: 'object',
+        required: ['status', 'total', 'items', 'notices'],
+        properties: {
+          status: moduleStatus,
+          total: { type: 'integer' },
+          items: { type: 'array', description: 'Open positions first.', items: { type: 'object' } },
+          notices: { type: 'array', items: { type: 'string' } },
+        },
+      },
+      PortfolioResponse: {
+        type: 'object',
+        required: ['wallet', 'syncedAt', 'totals', 'spot', 'farms', 'perps', 'options', 'primitives', 'cover', 'launchpad', 'risk'],
+        properties: {
+          wallet: { type: 'string' },
+          syncedAt: { type: 'integer' },
+          totals: { type: 'object', additionalProperties: { type: 'integer' } },
+          spot: {
+            type: 'object',
+            required: ['positions', 'pendingIntents', 'recentSwaps'],
+            properties: {
+              positions: { type: 'array', items: { type: 'object' } },
+              pendingIntents: { type: 'array', items: { type: 'object' } },
+              recentSwaps: { type: 'array', description: 'Completed swaps only.', items: { type: 'object' } },
+            },
+          },
+          farms: { $ref: '#/components/schemas/ModuleSummary' },
+          perps: { $ref: '#/components/schemas/ModuleSummary' },
+          options: { $ref: '#/components/schemas/ModuleSummary' },
+          primitives: { $ref: '#/components/schemas/ModuleSummary' },
+          cover: { $ref: '#/components/schemas/ModuleSummary' },
+          launchpad: { $ref: '#/components/schemas/ModuleSummary' },
+          risk: { type: 'object', description: 'Totals over the modules. Integer strings are raw units.' },
+        },
+      },
+      PrimitiveHistoryResponse: {
+        type: 'object',
+        required: ['status', 'wallet', 'marketAddress', 'syncedAt', 'scanLimit', 'before', 'nextBefore', 'hasMore', 'total', 'activities', 'notices'],
+        properties: {
+          status: moduleStatus,
+          wallet: { type: 'string', nullable: true },
+          marketAddress: { type: 'string', nullable: true },
+          syncedAt: { type: 'integer' },
+          scanLimit: { type: 'integer' },
+          before: { type: 'string', nullable: true },
+          nextBefore: { type: 'string', nullable: true, description: 'Pass as before to read the next page.' },
+          hasMore: { type: 'boolean' },
+          total: { type: 'integer' },
+          activities: { type: 'array', items: { type: 'object' } },
+          notices: { type: 'array', items: { type: 'string' } },
         },
       },
       ServiceInfoResponse: {
@@ -301,6 +381,57 @@ export const openApiSpec = {
         summary: 'Market overview',
         parameters: [{ name: 'marketAddress', in: 'path', required: true, schema: { type: 'string' } }],
         responses: { '200': { description: 'Market overview' } },
+      },
+    },
+    '/api/indexer/v1/accounts/{wallet}/portfolio': {
+      get: {
+        summary: 'Everything a wallet holds in Solswap',
+        parameters: [addressParameter('wallet')],
+        responses: { '200': jsonResponse('Wallet portfolio', 'PortfolioResponse'), '400': jsonResponse('Invalid wallet address') },
+      },
+    },
+    '/api/indexer/v1/accounts/{wallet}/primitives': {
+      get: {
+        summary: 'Wallet positions in primitive markets',
+        parameters: [addressParameter('wallet')],
+        responses: { '200': jsonResponse('Primitive positions'), '400': jsonResponse('Invalid wallet address') },
+      },
+    },
+    '/api/indexer/v1/accounts/{wallet}/primitives/history': {
+      get: {
+        summary: 'Paged primitive activity of a wallet',
+        parameters: [
+          addressParameter('wallet'),
+          ...historyParameters,
+          { name: 'market', in: 'query', required: false, schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': jsonResponse('Primitive activity, newest first', 'PrimitiveHistoryResponse'),
+          '400': jsonResponse('Invalid wallet address or query'),
+        },
+      },
+    },
+    '/api/indexer/v1/primitives/markets': {
+      get: { summary: 'All primitive markets', responses: { '200': jsonResponse('Primitive markets') } },
+    },
+    '/api/indexer/v1/primitives/markets/{marketAddress}/overview': {
+      get: {
+        summary: 'Price and open interest of a primitive market',
+        parameters: [addressParameter('marketAddress')],
+        responses: {
+          '200': jsonResponse('Primitive market overview, or a null overview for another account'),
+          '400': jsonResponse('Invalid market address'),
+        },
+      },
+    },
+    '/api/indexer/v1/primitives/markets/{marketAddress}/history': {
+      get: {
+        summary: 'Paged activity in a primitive market',
+        parameters: [addressParameter('marketAddress'), ...historyParameters],
+        responses: {
+          '200': jsonResponse('Primitive activity, newest first', 'PrimitiveHistoryResponse'),
+          '400': jsonResponse('Invalid market address or query'),
+        },
       },
     },
   },

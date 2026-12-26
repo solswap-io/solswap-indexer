@@ -1,17 +1,20 @@
 # solswap-indexer
 
-Solswap spot analytics indexer for Solana.
+Solswap analytics indexer for Solana.
 
 This service is a standalone read service that normalizes on-chain activity into
-wallet-, chart-, and portfolio-friendly APIs for Fearless clients.
+wallet-, chart-, and portfolio-friendly APIs for Fearless clients and the Solswap
+web app.
 
 ## What it serves
-- Wallet swap history across Batch Swap, DLMM, and RFQ routes
+- Wallet swap history across Batch Swap, DLMM, RFQ, and Stableswap routes
 - Read-only SOL, SPL Token, and Token-2022 wallet balances
 - Wallet account state, transaction history, and token metadata
 - Spot position summaries with avg entry and realized/unrealized P/L
 - Batch market candles and market overview metrics
-- Pending batch intents for a wallet + market
+- Pending batch intents of a wallet, in one market or in all
+- A wallet portfolio: spot, farms, perps, options, primitives, cover, and launchpad
+- Primitive markets, their overview, and paged activity by wallet or by market
 
 ## Requirements
 - Node.js 20+
@@ -34,8 +37,8 @@ npm start
 
 ## Production Container
 ```bash
-docker build -t si-indexer:release .
-docker run --rm -p 8788:8788 si-indexer:release
+docker build -t solswap-indexer:release .
+docker run --rm -p 8788:8788 solswap-indexer:release
 ```
 
 The image defaults to the public read-only Solana mainnet RPC contract used by
@@ -59,8 +62,9 @@ response bodies above 1 MiB. The bounded diagnostic overrides are
 `SOLSWAP_INDEXER_SMOKE_MAX_HEALTH_AGE_SEC` (hard maxima: 60 seconds, 5 MiB, and
 one hour).
 
-For `https://si.soramitsu.io` production deployment guidance, see
-`docs/si-production.md`.
+For the `https://si.soramitsu.io` production contract, see
+`docs/si-production.md`. For the ordered steps of a production release, see
+`docs/production-cutover.md`.
 
 ## Configuration
 
@@ -75,14 +79,21 @@ Environment variables:
 - `PORT` (default: `8788`)
 - `HOST` (default: `0.0.0.0`)
 - `SOLANA_RPC_ENDPOINT` (default: `https://api.mainnet-beta.solana.com`)
-- `BATCH_AUCTION_PROGRAM_ID` (optional)
-- `DLMM_PROGRAM_ID` (optional)
-- `RFQ_PROGRAM_ID` (optional)
-- `SS_MINT` (optional; used as the quote mint for avg entry / P&L)
-- `QUOTE_USD_RATE` (default: `1`; USD conversion for the quote asset)
-- `ACCOUNT_SCAN_LIMIT` (default: `150`)
-- `MARKET_SCAN_LIMIT` (default: `250`)
+- `BATCH_AUCTION_PROGRAM_ID`, `DLMM_PROGRAM_ID`, `RFQ_PROGRAM_ID`,
+  `STABLESWAP_PROGRAM_ID` (optional; each enables one spot route)
+- `FARMS_PROGRAM_ID`, `PERPS_PROGRAM_ID`, `OPTIONS_PROGRAM_ID`,
+  `PRIMITIVES_PROGRAM_ID`, `COVER_PROGRAM_ID`, `LAUNCHPAD_PROGRAM_ID` (optional;
+  each enables one portfolio section, which otherwise reports `unconfigured`)
+- `XOR_MINT` (optional; the quote mint of every market, needed for entry prices and
+  P/L). It replaces `SS_MINT`: startup fails when only `SS_MINT` is set
+- `QUOTE_USD_RATE` (optional; a fixed USD price of one XOR. USD values are `null`
+  without it. Startup fails for `1`, the placeholder of the Solswap deploy script)
+- `ACCOUNT_SCAN_LIMIT` (default: `150`; maximum: `1000`)
+- `MARKET_SCAN_LIMIT` (default: `250`; maximum: `1000`)
+- `RPC_BATCH_SIZE` (default: `50`; transactions per JSON-RPC batch)
+- `RPC_BATCH_CONCURRENCY` (default: `2`; parallel requests for one answer)
 - `CACHE_TTL_MS` (default: `15000`)
+- `CACHE_MAX_ENTRIES` (default: `512`; the oldest answers are dropped first)
 - `CORS_ALLOW_ORIGIN` (default: `*`)
 - `TRUSTED_PROXY_CIDRS` (optional canonical, non-overlapping proxy IP/CIDR list)
 - `HTTP_BODY_LIMIT_BYTES` (default: `65536`)
@@ -106,6 +117,12 @@ Environment variables:
 - `GET /api/indexer/v1/accounts/:wallet/swaps`
 - `GET /api/indexer/v1/accounts/:wallet/spot-positions`
 - `GET /api/indexer/v1/accounts/:wallet/pending-intents?marketAddress=...`
+- `GET /api/indexer/v1/accounts/:wallet/portfolio`
+- `GET /api/indexer/v1/accounts/:wallet/primitives`
+- `GET /api/indexer/v1/accounts/:wallet/primitives/history?before=...&limit=50&market=...`
+- `GET /api/indexer/v1/primitives/markets`
+- `GET /api/indexer/v1/primitives/markets/:marketAddress/overview`
+- `GET /api/indexer/v1/primitives/markets/:marketAddress/history?before=...&limit=50`
 - `GET /api/indexer/v1/markets/:marketAddress/candles?interval=1h&limit=120`
 - `GET /api/indexer/v1/markets/:marketAddress/overview`
 - `GET /api/indexer/v1/openapi.json`
@@ -129,9 +146,18 @@ transfer-hook extra-account resolution before constructing Token-2022 sends.
 - Forwarded client addresses are honored only from explicitly trusted proxy
   CIDRs; `docker-compose.production.yml` publishes the hardened runtime on
   loopback only.
-- Wallet swap history is inferred from parsed token balance deltas for transactions routed through configured Batch/DLMM/RFQ program IDs.
-- Market candles and overview are currently implemented for Batch markets using vault deltas and epoch state.
-- USD values are derived from `QUOTE_USD_RATE`; when SS is the quote asset, the default is `1`.
+- The RPC provider must support JSON-RPC batches, `getProgramAccounts` with filters,
+  and version 1 transactions.
+- Swap history contains the swap instructions of the configured programs. A batch
+  trade is recorded when it is claimed, and an RFQ trade when it settles, for the
+  maker and the requester.
+- A wallet's history holds the transactions that list the wallet. A primitive position
+  that another wallet liquidates or deleverages appears in the history of its market,
+  which names both wallets.
+- History, entry prices, and P/L cover the last `ACCOUNT_SCAN_LIMIT` transactions of
+  a wallet. Tokens sold without a known cost do not count as profit.
+- Market candles and overview cover Batch markets and come from cleared epochs. The
+  epoch totals count only the orders that traded.
 
 ## Local executable-line coverage
 
