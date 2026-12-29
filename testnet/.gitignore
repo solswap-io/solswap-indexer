@@ -1,0 +1,9 @@
+backend/src/orderCore.js
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.car
+*.key
+*-keypair.json
+executor.json

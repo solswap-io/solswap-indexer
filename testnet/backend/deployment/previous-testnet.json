@@ -1,0 +1,443 @@
+{
+  "genesisHash": "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY",
+  "syncedAt": 1798329306,
+  "dlmmProgram": "F8fHvHoHk43gV1wz6AscpqMQV6sgHVcn7TpfwrJ4rFuh",
+  "batchProgram": "J98dxjGy1N5iHtpWzuSue6xNAfRs2QJUqUTTfLhiYjL2",
+  "markets": [
+    {
+      "symbol": "SS",
+      "marketKey": "4MsDY4DBKVRB4YrcKwvNWTuspQiGDQXh8nsKhspSnHUe::AZyApeGQdP3bNUH29rY6fAvvon6WnHt86wybUxXyaB9A",
+      "poolAddress": "G5o1TxhLtswrQfCVUgkrH5AivzGkQGaoJbiooTpsUa6X",
+      "batchAddress": "59go3WQeFqBu2GFa6uKgtBuASqHLZys5a4Zfvwv36rrc",
+      "heads": {
+        "dlmm": {
+          "signature": "ufUnSMJ2YGam7zswgUxm33QpaDT7tjjVGwZG67ZhrmeNtypWzFFkg7MT3KwGcUbayudENufgGW5AmbABcVCxWiZ",
+          "slot": 479892920,
+          "scanned": 28
+        },
+        "batch": {
+          "signature": "52sMnRfTatuoUTAheMUN5t1H5rHnKTdi6W95FtLUeB3T6P37i7wKJUwWBhQCDG4WinDrd8nJbmKrx4ARucdBxaTE",
+          "slot": 479854702,
+          "scanned": 6
+        }
+      },
+      "scanned": 34,
+      "trades": [
+        {
+          "id": "ufUnSMJ2YGam7zswgUxm33QpaDT7tjjVGwZG67ZhrmeNtypWzFFkg7MT3KwGcUbayudENufgGW5AmbABcVCxWiZ:1",
+          "signature": "ufUnSMJ2YGam7zswgUxm33QpaDT7tjjVGwZG67ZhrmeNtypWzFFkg7MT3KwGcUbayudENufgGW5AmbABcVCxWiZ",
+          "timestamp": 1798050994,
+          "slot": 479892920,
+          "qty": 995.073287195,
+          "notionalQuote": 1000,
+          "priceQuote": 1.004951105479766,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "2yFqZLzEyrc5rrwsNo2neDH4pwxsCuqVQhrke3dLhar1vu4gJ1DDe1ckp8CuwqGHJroSqYYVfFf3r2jXTfpsejBF:1",
+          "signature": "2yFqZLzEyrc5rrwsNo2neDH4pwxsCuqVQhrke3dLhar1vu4gJ1DDe1ckp8CuwqGHJroSqYYVfFf3r2jXTfpsejBF",
+          "timestamp": 1798050991,
+          "slot": 479892910,
+          "qty": 1000,
+          "notionalQuote": 992.938932666,
+          "priceQuote": 0.992938932666,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "4kNqhhmPrTs9abxn9qnusMJFiS7L5KpwQuTF5N4Xn3tEZwvSDLJ1D6DHCK8a4t2ds8qpnDZv9LbqdMjSB4Jk54Nm:1",
+          "signature": "4kNqhhmPrTs9abxn9qnusMJFiS7L5KpwQuTF5N4Xn3tEZwvSDLJ1D6DHCK8a4t2ds8qpnDZv9LbqdMjSB4Jk54Nm",
+          "timestamp": 1798050988,
+          "slot": 479892895,
+          "qty": 995.068458341,
+          "notionalQuote": 1000,
+          "priceQuote": 1.004955982292135,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "4qMRaUDKrPMLa3Mq7UeoLUnA9n8teRPJcCDq1M4qFTh7kqheyKkMnXuB5a5SRT8xoqgU8htJMZTGWNb7tAjpCrVY:1",
+          "signature": "4qMRaUDKrPMLa3Mq7UeoLUnA9n8teRPJcCDq1M4qFTh7kqheyKkMnXuB5a5SRT8xoqgU8htJMZTGWNb7tAjpCrVY",
+          "timestamp": 1798050986,
+          "slot": 479892885,
+          "qty": 1000,
+          "notionalQuote": 992.943747034,
+          "priceQuote": 0.992943747034,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "3xQZYzXd383KQ8TKj1Qty3wBsmXDTcSRjbEanGxwK7iseL8wC3sZq9cYiGFyUeDJXyDr9CVF7gTzCJg2YS7mB7iQ:1",
+          "signature": "3xQZYzXd383KQ8TKj1Qty3wBsmXDTcSRjbEanGxwK7iseL8wC3sZq9cYiGFyUeDJXyDr9CVF7gTzCJg2YS7mB7iQ",
+          "timestamp": 1798050984,
+          "slot": 479892874,
+          "qty": 995.063617384,
+          "notionalQuote": 1000,
+          "priceQuote": 1.0049608713752167,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "5mfb2Lr8ViVwXjPk2stuFFGjsnBZxe1WgPfhJvsuQu5Theweog46j3xkvdVhSN7zKq75kXnWjfBLJvpZuimkHdv6:1",
+          "signature": "5mfb2Lr8ViVwXjPk2stuFFGjsnBZxe1WgPfhJvsuQu5Theweog46j3xkvdVhSN7zKq75kXnWjfBLJvpZuimkHdv6",
+          "timestamp": 1798050981,
+          "slot": 479892863,
+          "qty": 1000,
+          "notionalQuote": 992.948573468,
+          "priceQuote": 0.9929485734679999,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "kqYAFzdNgCaYVej62bEc1VufnYiH1d46s9cqjggqoEKeuKBgqd1SWEYMPVeV92oAiqEVoMtBtGnzVfQy4QwmsW7:1",
+          "signature": "kqYAFzdNgCaYVej62bEc1VufnYiH1d46s9cqjggqoEKeuKBgqd1SWEYMPVeV92oAiqEVoMtBtGnzVfQy4QwmsW7",
+          "timestamp": 1798050979,
+          "slot": 479892852,
+          "qty": 995.058764295,
+          "notionalQuote": 1000,
+          "priceQuote": 1.004965772758658,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "U3nwWbCCEEZ24FZo1WMnUYuwPpgdGuUsqCFzwAhcBSsR9fx2bCwPDxwjA4s8P4cPsAsQcAq8qXT12deojHTcvm8:1",
+          "signature": "U3nwWbCCEEZ24FZo1WMnUYuwPpgdGuUsqCFzwAhcBSsR9fx2bCwPDxwjA4s8P4cPsAsQcAq8qXT12deojHTcvm8",
+          "timestamp": 1798050977,
+          "slot": 479892841,
+          "qty": 1000,
+          "notionalQuote": 992.953411997,
+          "priceQuote": 0.9929534119969999,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "5K9BQLMRtXiFXTRnEa9NJvEtZDaYC9iQ866wigEjoJWMWHQLSEtNU3ZQpJRwZSGw4BMo5W3t4xQVwVsmsBDJgZwf:1",
+          "signature": "5K9BQLMRtXiFXTRnEa9NJvEtZDaYC9iQ866wigEjoJWMWHQLSEtNU3ZQpJRwZSGw4BMo5W3t4xQVwVsmsBDJgZwf",
+          "timestamp": 1798050974,
+          "slot": 479892830,
+          "qty": 995.053899043,
+          "notionalQuote": 1000,
+          "priceQuote": 1.0049706864741266,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "2Cf2zWbto7TjXYFZSNwF5EFP29dt4KJJwkEQPxARihUcj8LchqttcrEGZhCXYp4wUiQxLxQ2acSrGbVypusjHqLZ:1",
+          "signature": "2Cf2zWbto7TjXYFZSNwF5EFP29dt4KJJwkEQPxARihUcj8LchqttcrEGZhCXYp4wUiQxLxQ2acSrGbVypusjHqLZ",
+          "timestamp": 1798050972,
+          "slot": 479892819,
+          "qty": 1000,
+          "notionalQuote": 992.958262654,
+          "priceQuote": 0.992958262654,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "3rZwaVqEHUA5X8JegxEVbjHEC1CdzV7X6sx64pUm6UacfMRLWZPL3DP7BfiaTPdht7E6qtWfDePyaB2hyobdyLt7:1",
+          "signature": "3rZwaVqEHUA5X8JegxEVbjHEC1CdzV7X6sx64pUm6UacfMRLWZPL3DP7BfiaTPdht7E6qtWfDePyaB2hyobdyLt7",
+          "timestamp": 1798050969,
+          "slot": 479892808,
+          "qty": 995.049021597,
+          "notionalQuote": 1000,
+          "priceQuote": 1.0049756125532932,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "5CApMA6FR3G2zpQbyPy6r2MXiJSyz3zsnTH6h4QECj2aaXptKvuuhzh7wgTGAQMVvjh691UjrL7KMgWaXErsFrNy:1",
+          "signature": "5CApMA6FR3G2zpQbyPy6r2MXiJSyz3zsnTH6h4QECj2aaXptKvuuhzh7wgTGAQMVvjh691UjrL7KMgWaXErsFrNy",
+          "timestamp": 1798050967,
+          "slot": 479892797,
+          "qty": 1000,
+          "notionalQuote": 992.963125467,
+          "priceQuote": 0.992963125467,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "3p9CfPn9yWtokbWfZXNa4iSnHVPL73qpuHkuuxQJNnheULmFqhBbRkodC4ErkNj48vTewrvf2UFu1wy9XWq1QZay:1",
+          "signature": "3p9CfPn9yWtokbWfZXNa4iSnHVPL73qpuHkuuxQJNnheULmFqhBbRkodC4ErkNj48vTewrvf2UFu1wy9XWq1QZay",
+          "timestamp": 1798050965,
+          "slot": 479892786,
+          "qty": 995.044131927,
+          "notionalQuote": 1000,
+          "priceQuote": 1.0049805510268197,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "5NS8UVtGZDdLPnQT8uB9HJhex94kppVJiTPHtxrzAxS9roABsZZJyyNjvieFB9o2EXYtMEFF3PEJZpxBHabqLBhR:1",
+          "signature": "5NS8UVtGZDdLPnQT8uB9HJhex94kppVJiTPHtxrzAxS9roABsZZJyyNjvieFB9o2EXYtMEFF3PEJZpxBHabqLBhR",
+          "timestamp": 1798050962,
+          "slot": 479892775,
+          "qty": 1000,
+          "notionalQuote": 992.968000468,
+          "priceQuote": 0.992968000468,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "VYU3WckPFPV7txLx4R5xnY2FTcQikfo1SjZmGi94HjQcNRVL763sBBpwW4tK81EWzGCUPK84ZnGkCHSWs4wZnGA:1",
+          "signature": "VYU3WckPFPV7txLx4R5xnY2FTcQikfo1SjZmGi94HjQcNRVL763sBBpwW4tK81EWzGCUPK84ZnGkCHSWs4wZnGA",
+          "timestamp": 1798050901,
+          "slot": 479892488,
+          "qty": 995.039230002,
+          "notionalQuote": 1000,
+          "priceQuote": 1.0049855019263814,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "kg253ct55q5jyiM9LTb8VGRytHA4RB2vURzZSDiGpmr6Vsa77b3ErcUjMP7GopaKH9tCMSKk1RMVKVyb16BjJi4:1",
+          "signature": "kg253ct55q5jyiM9LTb8VGRytHA4RB2vURzZSDiGpmr6Vsa77b3ErcUjMP7GopaKH9tCMSKk1RMVKVyb16BjJi4",
+          "timestamp": 1798050899,
+          "slot": 479892478,
+          "qty": 1000,
+          "notionalQuote": 992.972887688,
+          "priceQuote": 0.992972887688,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "2EcLhMUsXWezAGASjwCtydVfjyrK4vSzdnpkXS4HST9gpTsTYXwWaKYkLugQzzCkBoHZVtYkRX416piNJVPcCnj6:1",
+          "signature": "2EcLhMUsXWezAGASjwCtydVfjyrK4vSzdnpkXS4HST9gpTsTYXwWaKYkLugQzzCkBoHZVtYkRX416piNJVPcCnj6",
+          "timestamp": 1798050896,
+          "slot": 479892465,
+          "qty": 995.034315791,
+          "notionalQuote": 1000,
+          "priceQuote": 1.0049904652836545,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "5q33XVAKMnTyxncjoFTeG55C6oQUuLeABJeWAiQpBsMGaXYerxw7rbXBZiGhP1yTh23pfLtjzeHGgeuQjVMfFdXS:1",
+          "signature": "5q33XVAKMnTyxncjoFTeG55C6oQUuLeABJeWAiQpBsMGaXYerxw7rbXBZiGhP1yTh23pfLtjzeHGgeuQjVMfFdXS",
+          "timestamp": 1798050894,
+          "slot": 479892455,
+          "qty": 1000,
+          "notionalQuote": 992.977787156,
+          "priceQuote": 0.9929777871559999,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "3gsAy7K31LX6PNUtWofsVKJ3tdmr9m9PQjMmz6g2oXrThdcEJdnz21MN4AKscmviDkCfNY2GETsrBz7whbkarLdM:1",
+          "signature": "3gsAy7K31LX6PNUtWofsVKJ3tdmr9m9PQjMmz6g2oXrThdcEJdnz21MN4AKscmviDkCfNY2GETsrBz7whbkarLdM",
+          "timestamp": 1798050891,
+          "slot": 479892444,
+          "qty": 995.029389264,
+          "notionalQuote": 1000,
+          "priceQuote": 1.0049954411293085,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "3vP9P2iNLvBvDCr4Wjx2RtcwCvPE4xp9W9cWaxG5T9XYQbTiHnbPx2gD7KaZBDRap55UECGQ1ZbafTgQLZck5GZ2:1",
+          "signature": "3vP9P2iNLvBvDCr4Wjx2RtcwCvPE4xp9W9cWaxG5T9XYQbTiHnbPx2gD7KaZBDRap55UECGQ1ZbafTgQLZck5GZ2",
+          "timestamp": 1798050889,
+          "slot": 479892433,
+          "qty": 1000,
+          "notionalQuote": 992.982698903,
+          "priceQuote": 0.9929826989030001,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "2v1C7dv6uSNvMRg91sZsQccj4bGN9cwAABL4r6x6iJNGPYEHUWWHr6uCVKSxBymCp7D44EULmaxDMKMp88MxTZUp:1",
+          "signature": "2v1C7dv6uSNvMRg91sZsQccj4bGN9cwAABL4r6x6iJNGPYEHUWWHr6uCVKSxBymCp7D44EULmaxDMKMp88MxTZUp",
+          "timestamp": 1798042754,
+          "slot": 479854573,
+          "priceQuote": 1,
+          "qty": 10,
+          "notionalQuote": 10,
+          "route": "batch"
+        },
+        {
+          "id": "5NjHcGZf3azKw6ZfXDBCNfsBjr5NRBEJLDrAFSap1ouCuAodTUsU5oaNf7KbTGe7Pd7yJERK1TWV4pbDjpRnJc52:0",
+          "signature": "5NjHcGZf3azKw6ZfXDBCNfsBjr5NRBEJLDrAFSap1ouCuAodTUsU5oaNf7KbTGe7Pd7yJERK1TWV4pbDjpRnJc52",
+          "timestamp": 1798042633,
+          "slot": 479854014,
+          "qty": 2,
+          "notionalQuote": 1.988018,
+          "priceQuote": 0.994009,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "2AuDJvwMQBNfF9oHxw31s5RUeEp8qUFWUzykVidmr886e5i8ncZsj3rv9moBXPPWkrvLzjgSN2ssXZ9t2K6dRJei:0",
+          "signature": "2AuDJvwMQBNfF9oHxw31s5RUeEp8qUFWUzykVidmr886e5i8ncZsj3rv9moBXPPWkrvLzjgSN2ssXZ9t2K6dRJei",
+          "timestamp": 1798042536,
+          "slot": 479853562,
+          "qty": 1,
+          "notionalQuote": 0.994009,
+          "priceQuote": 0.994009,
+          "route": "dlmm",
+          "side": "sell"
+        }
+      ]
+    },
+    {
+      "symbol": "USDT",
+      "marketKey": "8XAzR2yeeRaEHD3GkfxQ95qZbuaaqTPKbJqmK5vVcFSz::AZyApeGQdP3bNUH29rY6fAvvon6WnHt86wybUxXyaB9A",
+      "poolAddress": "2AyksyPju1KuTVThbHWd5MQiT932CQ99jnQ4ca4TqBAx",
+      "batchAddress": "95sy4ATJNTn1T9raEccWd2iRk6eraRNbrQRjEEZFFTZ1",
+      "heads": {
+        "dlmm": {
+          "signature": "3cwZ53mcMq9FmjMBQCp62Nwd6ieJyctuFLpJiKPsgpU8ZUnJPuzb3tiaXjT1sXZ3BCdNNLSAfdRwW1GjKMRC3LwR",
+          "slot": 479892630,
+          "scanned": 9
+        },
+        "batch": {
+          "signature": "2w7qNfXh98KRT5GhPfXBbDJ6epgrMy7E11s2ko1XAVU5L9xmmuJotBh31Fwc48w9DLt4aKaab2ExwRyWhWTMy3rf",
+          "slot": 479892032,
+          "scanned": 1
+        }
+      },
+      "scanned": 10,
+      "trades": [
+        {
+          "id": "3cwZ53mcMq9FmjMBQCp62Nwd6ieJyctuFLpJiKPsgpU8ZUnJPuzb3tiaXjT1sXZ3BCdNNLSAfdRwW1GjKMRC3LwR:1",
+          "signature": "3cwZ53mcMq9FmjMBQCp62Nwd6ieJyctuFLpJiKPsgpU8ZUnJPuzb3tiaXjT1sXZ3BCdNNLSAfdRwW1GjKMRC3LwR",
+          "timestamp": 1798050931,
+          "slot": 479892630,
+          "qty": 9.94,
+          "notionalQuote": 10,
+          "priceQuote": 1.006036217303823,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "28gpnxmBbsNXiRfjmNXxyMRhVB9CctcnMgotd3qwd8scAAHtiEuUcFmcCinTHJko26EN6eAMGQkDfcAgaNbNgeeB:1",
+          "signature": "28gpnxmBbsNXiRfjmNXxyMRhVB9CctcnMgotd3qwd8scAAHtiEuUcFmcCinTHJko26EN6eAMGQkDfcAgaNbNgeeB",
+          "timestamp": 1798050929,
+          "slot": 479892620,
+          "qty": 10,
+          "notionalQuote": 9.94009,
+          "priceQuote": 0.9940089999999999,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "3BKs2p5PoiEAEKTkDiTFVfFbWvQMuQDRJ6vRVoa6aUb8w4MACU2GcGqnfb9WBBMRaHvyFUjqiiAZfQmtrsBXFiT9:1",
+          "signature": "3BKs2p5PoiEAEKTkDiTFVfFbWvQMuQDRJ6vRVoa6aUb8w4MACU2GcGqnfb9WBBMRaHvyFUjqiiAZfQmtrsBXFiT9",
+          "timestamp": 1798050861,
+          "slot": 479892300,
+          "qty": 10,
+          "notionalQuote": 9.94009,
+          "priceQuote": 0.9940089999999999,
+          "route": "dlmm",
+          "side": "sell"
+        }
+      ]
+    },
+    {
+      "symbol": "USDC",
+      "marketKey": "fKRADpmGMasARTVMhLRrsHmDnojQPyZURNmFQds1gLe::AZyApeGQdP3bNUH29rY6fAvvon6WnHt86wybUxXyaB9A",
+      "poolAddress": "9phz4yJsgkt88eXwtHSk8WWAnxGqtCWe9yDATdtJhBxj",
+      "batchAddress": "GMA1t3TQ29sDXcANLJkjRdZ1a5U9gxTXiCFHFRbfrkQQ",
+      "heads": {
+        "dlmm": {
+          "signature": "51m9GfZZsgcHooSdkU4Q24XEwtan6PGHn1fm4cwwA42VhYvRza6JXUxEnTwJHpZjLR8NoXLjnusg5DNYPpnyL5KA",
+          "slot": 479892688,
+          "scanned": 9
+        },
+        "batch": {
+          "signature": "3BHcwyqHAZTpbgXFCsQcr9ZYbwbkNZQWAADbxKLQXLEymM6zoMDGFMGdvecsaMrHpfWgPEh1gd8krx9bMQpGUeGf",
+          "slot": 479892144,
+          "scanned": 1
+        }
+      },
+      "scanned": 10,
+      "trades": [
+        {
+          "id": "51m9GfZZsgcHooSdkU4Q24XEwtan6PGHn1fm4cwwA42VhYvRza6JXUxEnTwJHpZjLR8NoXLjnusg5DNYPpnyL5KA:1",
+          "signature": "51m9GfZZsgcHooSdkU4Q24XEwtan6PGHn1fm4cwwA42VhYvRza6JXUxEnTwJHpZjLR8NoXLjnusg5DNYPpnyL5KA",
+          "timestamp": 1798050944,
+          "slot": 479892688,
+          "qty": 9.94,
+          "notionalQuote": 10,
+          "priceQuote": 1.006036217303823,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "2TrhZeCyNHqm5PfJgX9wcZR62HqaqwpcviRfXpSdfkXk4Lfyq8cU2v26T6SqmE9qN1Zi8oUWwEBGKWEju1cfWv4c:1",
+          "signature": "2TrhZeCyNHqm5PfJgX9wcZR62HqaqwpcviRfXpSdfkXk4Lfyq8cU2v26T6SqmE9qN1Zi8oUWwEBGKWEju1cfWv4c",
+          "timestamp": 1798050941,
+          "slot": 479892677,
+          "qty": 10,
+          "notionalQuote": 9.94009,
+          "priceQuote": 0.9940089999999999,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "4vwmYeHUyhdhM3i87N5WRgQvGFFU8Csyot4kXF54iUXCGvD6UgaNhL11F6Pvd2G9ezqy6pfA7VyoxUUQNmDK96Xj:1",
+          "signature": "4vwmYeHUyhdhM3i87N5WRgQvGFFU8Csyot4kXF54iUXCGvD6UgaNhL11F6Pvd2G9ezqy6pfA7VyoxUUQNmDK96Xj",
+          "timestamp": 1798050870,
+          "slot": 479892344,
+          "qty": 10,
+          "notionalQuote": 9.94009,
+          "priceQuote": 0.9940089999999999,
+          "route": "dlmm",
+          "side": "sell"
+        }
+      ]
+    },
+    {
+      "symbol": "KUSD",
+      "marketKey": "DhUG3hFwMpB8aEkLRGLEHKS5NoEJGtCRGds1MFHAJjno::AZyApeGQdP3bNUH29rY6fAvvon6WnHt86wybUxXyaB9A",
+      "poolAddress": "GoJR4gEceCAymC5CxiUaw4bVsqgXdxtcVSZWHMjBSwyw",
+      "batchAddress": "4Y23fisuszAJez7HfKmTVLcnZXJLc9xsR81LjErVLAGH",
+      "heads": {
+        "dlmm": {
+          "signature": "43eooAR434fc4AxeaHXkn2Ws1bq8RnG4qnCjLL3KB6kD9J6BomXPzvUizjXsrGuPKDipR5ynswBhBG6hUBFFp8EW",
+          "slot": 479892737,
+          "scanned": 9
+        },
+        "batch": {
+          "signature": "3cLCoBXKKwVQcWjLwZ5zPxdehWGccNiKHqeZNs7U42WdJrgKsaAW5qx4GTRhkixKehC1JjCFi1MPVRLHFAWzpDY8",
+          "slot": 479892256,
+          "scanned": 1
+        }
+      },
+      "scanned": 10,
+      "trades": [
+        {
+          "id": "43eooAR434fc4AxeaHXkn2Ws1bq8RnG4qnCjLL3KB6kD9J6BomXPzvUizjXsrGuPKDipR5ynswBhBG6hUBFFp8EW:1",
+          "signature": "43eooAR434fc4AxeaHXkn2Ws1bq8RnG4qnCjLL3KB6kD9J6BomXPzvUizjXsrGuPKDipR5ynswBhBG6hUBFFp8EW",
+          "timestamp": 1798050954,
+          "slot": 479892737,
+          "qty": 9.94,
+          "notionalQuote": 10,
+          "priceQuote": 1.006036217303823,
+          "route": "dlmm",
+          "side": "buy"
+        },
+        {
+          "id": "3viHSvxshRNKxgFxxwsEMgT6rtcFy3fqNa1CVzniwnTNJue2bbJJYwRdXMXLicRqgSptM7KRKSHoYeDKTpmpy5oX:1",
+          "signature": "3viHSvxshRNKxgFxxwsEMgT6rtcFy3fqNa1CVzniwnTNJue2bbJJYwRdXMXLicRqgSptM7KRKSHoYeDKTpmpy5oX",
+          "timestamp": 1798050952,
+          "slot": 479892726,
+          "qty": 10,
+          "notionalQuote": 9.94009,
+          "priceQuote": 0.9940089999999999,
+          "route": "dlmm",
+          "side": "sell"
+        },
+        {
+          "id": "YcF7nHEatvTvt8mjV1Xuu8LNEb3WQL34D1ECx5aCyowRfT1LEgcdGs8xuiktQjCp638bjxiWzQe9k8CFEki2Rfo:1",
+          "signature": "YcF7nHEatvTvt8mjV1Xuu8LNEb3WQL34D1ECx5aCyowRfT1LEgcdGs8xuiktQjCp638bjxiWzQe9k8CFEki2Rfo",
+          "timestamp": 1798050880,
+          "slot": 479892388,
+          "qty": 10,
+          "notionalQuote": 9.94009,
+          "priceQuote": 0.9940089999999999,
+          "route": "dlmm",
+          "side": "sell"
+        }
+      ]
+    }
+  ]
+}

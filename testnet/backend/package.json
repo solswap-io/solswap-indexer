@@ -1,0 +1,18 @@
+{
+  "name": "solswap-testnet-worker",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node check-orders.mjs && node check-spot-orders.mjs && node check-finalized.mjs && node check-balance-retries.mjs && node --test ../ops/test-service.mjs"
+  },
+  "dependencies": {
+    "@solana/web3.js": "1.98.4",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "typescript": "5.9.3",
+    "@types/node": "24.12.2"
+  }
+}

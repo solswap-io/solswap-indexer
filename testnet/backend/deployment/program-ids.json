@@ -1,0 +1,22 @@
+{
+  "solswap-activation-gate": "CR6Aj7tMQhMkTjifZUHuy6G1hFU44ygtSJx7f2DP2bGr",
+  "solswap-batch-auction": "GySBg3urNsUEJXKRzaG5qKg4qiX2t8zi78rGnkjnBuNt",
+  "solswap-cover": "3S7FghDeaNRRSw2e241ZhAEqdByKowJSgUqwkaDzqKuC",
+  "solswap-crank-rewards": "BhzAsXFgogZbT2HqzSpDQZAAA27ompWA5ApZGMYAYGWP",
+  "solswap-derivatives-matching": "5685GDVPfvVfNpuFncdZkscRQCCMKnoJEUF7yBjZx1Hb",
+  "solswap-dlmm": "AXfMQ1Ghs9taiR1EFvkgBU55AQKtGj9PXtQWmwcu95Sa",
+  "solswap-farms": "CmHYpfxnmdndQA1E44dbnJXvhce5BdiaWQAGrV9yun8t",
+  "solswap-governance": "9GU46MgfRiYsDYy6uJJNa6arCGMLTw42Uc9pxBnNBTeR",
+  "solswap-launchpad": "AnHFAgoSD5AYNQhYBTvNKMRbbENvHAh5JuWG32dihRrZ",
+  "solswap-options": "7YbggV5T95ZkRXBGKMeyZDAa9u22x5zEWQbBaeZ7wqNZ",
+  "solswap-oracle-buffer": "FCEiEP1RXxtR5hfYXFntPyBhJBffTmtVqmPDCVu9WEAR",
+  "solswap-perps": "5Ktud7GE1ktJ35tQazTbeMuKAzwdRZUhxmNVC4kFmz3V",
+  "solswap-primitives": "2Pr3ccc7G9x9JWJfVYfCkmyiixnHogjxbfiTj8cdR8zW",
+  "solswap-referrals": "6nJyd913d7e2zBNouRVpZsAMp8BTd37ZHJxsxLcoMadh",
+  "solswap-registry": "5W62KHKiZXLCZffewCDUZnRNfMT3Nhjg1911C7gZPCT5",
+  "solswap-rfq": "FHkizyy1Wh18KsJSqRR583cf68VtPTPS7seSvJgoGG8Z",
+  "solswap-risk-controller": "HbtHyFC94T7qZNMKbXHc1RSiSZRH1xmRrRbJ6vwXtMkr",
+  "solswap-risk-engine": "AwbyXqo8xciYCqzvVKSAivTMATSYtZvMQxkcZ2VJ3W8K",
+  "solswap-stableswap": "ADMotGkFuCKfT1qvf5LKWE2QXKCc5JiECJZTcH3hdzut",
+  "solswap-treasury": "6DzP5sk6sC5fKVVKiNTqAAWQfpjKFCFGXn3a5HSeTVmY"
+}

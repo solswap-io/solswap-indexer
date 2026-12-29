@@ -6,6 +6,10 @@
 
 The service is intentionally stateless apart from a short in-memory cache. It reads Solana RPC data through `@solana/web3.js` and serves HTTP APIs with Fastify.
 
+## Public Solana testnet
+
+For the Bunny deployment on `test.solswap.io`, use the [testnet service](testnet/README.md). It persists SQLite state and runs the automatic order executor. Keep its build, state and signing boundary separate from the read-only service at the repository root. Do not use ChatGPT Sites.
+
 ## Project Structure
 
 - `src/index.ts` starts the Fastify server, configures CORS headers, and registers the `/api/indexer/v1/*` routes.

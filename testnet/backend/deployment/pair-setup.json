@@ -1,0 +1,161 @@
+{
+  "usdt": {
+    "pool": "EPm7oqrKMW2FBu7kdBu676Lwmmm5tpnEACCYzkThSKn2",
+    "tokenMint": "CywgMRYS32NU1ajndU4LbdezhXZUFViUuXqkbXBseX6H",
+    "xorMint": "rUYCMj17t7qdEpbviKCyHen7i2MBiqGTAzocF7Tgq1J",
+    "receipts": [
+      {
+        "step": "dlmm.create_pool",
+        "state": "seeded",
+        "pda": "EPm7oqrKMW2FBu7kdBu676Lwmmm5tpnEACCYzkThSKn2",
+        "signature": "21DN7mysgQGGidXUM3neCCiT8zewtzWTkjLS3WrJ9Nh7ETprLHgkTk9LFd4nMZVLqG7KGWCidnaF7huP7etDDVnf"
+      },
+      {
+        "step": "dlmm.create_bin_array[-16]",
+        "state": "seeded",
+        "pda": "AhgzYPxuQL6gyxwpezaR1qntrVJs2cbH9HNz6tqr7367",
+        "signature": "5zD1BmcmwVheVpj4tZskp7M59ZrbK53vEVDqGM6Ltgeh4STHHLBnpf6bcbGxbhr5NjbCDjuQ8znWX5XEh2jcRxpq"
+      },
+      {
+        "step": "dlmm.create_bin_array[0]",
+        "state": "seeded",
+        "pda": "7fzNN6nSP2RRyCLCFNKgzvhZepi2QQgWZ4wnjcgMnvEU",
+        "signature": "jTbJ5ke2XNVwqwyEyr7baikiSNd2wUgndyYVhWjnggpYGeSfTgnkTr55w2V1U4sXwMe8LfKf6cMv3CVbEwVFbFh"
+      },
+      {
+        "step": "dlmm.open_position",
+        "state": "seeded",
+        "pda": "EEcwN3xaWRibvTnDBLa75FgtK9RGWayQo5KotygDmzTT",
+        "signature": "4V8Z5euCQ7SXW8i4eFjpbkn1WrTP7HET2ahqX14ExVW96CZ4BcT3XrgU8xUMdCo5dvsJUvmh11iU8NGccHav2sQv"
+      },
+      {
+        "step": "dlmm.add_liquidity",
+        "state": "seeded",
+        "pda": "EEcwN3xaWRibvTnDBLa75FgtK9RGWayQo5KotygDmzTT",
+        "signature": "4dPTp4e5KVVDWhoCq6JB6s1QS1FmxZ4mr5y371hdDxRc926bCGgDfAj28CzFxWSfw2Aq4Y9osybWttemGLikZUHC"
+      }
+    ],
+    "simulations": [
+      {
+        "direction": "usdt to XOR",
+        "amountIn": "1000000000",
+        "amountOut": "994009000",
+        "slot": 481186975,
+        "computeUnits": 59261
+      },
+      {
+        "direction": "XOR to usdt",
+        "amountIn": "1000000000",
+        "amountOut": "994000000",
+        "slot": 481186976,
+        "computeUnits": 53461
+      }
+    ]
+  },
+  "usdc": {
+    "pool": "EkUkLCq8SQMm5o7nz38HuZYjr65YmaWaSDspBNonQU8s",
+    "tokenMint": "ERhyePD8kfRxC4zDm1jR5N7edtBWUv1Uw7cHABeE4YNc",
+    "xorMint": "rUYCMj17t7qdEpbviKCyHen7i2MBiqGTAzocF7Tgq1J",
+    "receipts": [
+      {
+        "step": "dlmm.create_pool",
+        "state": "seeded",
+        "pda": "EkUkLCq8SQMm5o7nz38HuZYjr65YmaWaSDspBNonQU8s",
+        "signature": "3EKFZ8bwa8p6DWPho7iCv3PGevmZD6LismLpdu98gHdE7yatPecEkqvF4YEpj3Bg4mKZRFzyFkCYSjLRuidYTyFw"
+      },
+      {
+        "step": "dlmm.create_bin_array[-16]",
+        "state": "seeded",
+        "pda": "Dtymo87SjKfnfQf6L9kUeNACscVLzw1MmXugXTXyeKzQ",
+        "signature": "2wWR1ostNP2nykHpH3hvseGsMPHhaCYiETCxwWehmFRq4uXcVeJ5EmaKCr289n5UNnZapkBgbyRqVUVDnEAAyNnu"
+      },
+      {
+        "step": "dlmm.create_bin_array[0]",
+        "state": "seeded",
+        "pda": "6gzBb71LzjJ4UXXk4mxEyTqjNixouP3X8qeitJoCSgm3",
+        "signature": "59TpYVxSxa4nFZGik7daLCaxdha3izN6pn4Rebesw6C9kKAwAuzZQmBKpMmTNzrUzzSQGMAisViRtuYd5E9Qvof4"
+      },
+      {
+        "step": "dlmm.open_position",
+        "state": "seeded",
+        "pda": "8FDtrp7BTQn1aAyk7pa3AF7LBfz7CxpxjAS8cdKuRu2r",
+        "signature": "ss4eZv6mYcRo7SCvs79ZpnPUBCBpsTPeYx4ZLmjYrmWVxbgLFRZyWYNqmff2SxAQHfJesUyG7Bx1psuAJZi1Ffa"
+      },
+      {
+        "step": "dlmm.add_liquidity",
+        "state": "seeded",
+        "pda": "8FDtrp7BTQn1aAyk7pa3AF7LBfz7CxpxjAS8cdKuRu2r",
+        "signature": "2weaC7TLxx41czrTriuxFDzygmm63vRGV4kip8hBecvkAjaysZWKkGFWqo8TTjGRywSvQn7ubssS17Vk74naSVUY"
+      }
+    ],
+    "simulations": [
+      {
+        "direction": "usdc to XOR",
+        "amountIn": "1000000000",
+        "amountOut": "994009000",
+        "slot": 481186988,
+        "computeUnits": 56261
+      },
+      {
+        "direction": "XOR to usdc",
+        "amountIn": "1000000000",
+        "amountOut": "994000000",
+        "slot": 481186989,
+        "computeUnits": 48961
+      }
+    ]
+  },
+  "kusd": {
+    "pool": "FFgkiCsj4c12at473Gw1aG9sK3H3A5YDDd185NNFQcj5",
+    "tokenMint": "J8gTdjmuASaBWuPymUJKGg3VLHZy7fen825mHqfdn39S",
+    "xorMint": "rUYCMj17t7qdEpbviKCyHen7i2MBiqGTAzocF7Tgq1J",
+    "receipts": [
+      {
+        "step": "dlmm.create_pool",
+        "state": "seeded",
+        "pda": "FFgkiCsj4c12at473Gw1aG9sK3H3A5YDDd185NNFQcj5",
+        "signature": "2mTFhQBQaFvV9LMfQ7b4ueSuZAiUe8eHNdd9r9ET1auKuwwUxAb5RxZnYZnmH6LFa9TAdBvqiVWs3JHwrz8HMarA"
+      },
+      {
+        "step": "dlmm.create_bin_array[-16]",
+        "state": "seeded",
+        "pda": "AFJkeFUPPYzd15cNTQsbik5g425U5NFvUfkAsBxbFE7S",
+        "signature": "4YdarSkV7VNWdxVTbEYDUwZsMYyaNLyvqGoY6VeREQqYn6uM7t16FPXJCUtEZWb13an5UYd6WEDeNtd8CLJfCSGj"
+      },
+      {
+        "step": "dlmm.create_bin_array[0]",
+        "state": "seeded",
+        "pda": "FvKr45f5eR3B4HfD7Z5X33AYtL9dUko1V9gAnvo9p7wq",
+        "signature": "64hXjcYVLmiEBV71KLA9y5x6PAr6KKtSsNS4GYrUXa2S1PyAR3RsXPuKrC9jY472qBcbwRpbQyhM6yMnzteK2zsF"
+      },
+      {
+        "step": "dlmm.open_position",
+        "state": "seeded",
+        "pda": "6PSc2Vt4RTxDtffQYJBchKHdXm9tzTvLK5mLWwcRxJa7",
+        "signature": "2Jay5dgz5qfv8LL9dF8wiHdBtQydM2kuSvvbAeKL76b25Cqgcy7HbqHMMUo5yfhSkd4k93EiSNaWaq3jLnFUy4xv"
+      },
+      {
+        "step": "dlmm.add_liquidity",
+        "state": "seeded",
+        "pda": "6PSc2Vt4RTxDtffQYJBchKHdXm9tzTvLK5mLWwcRxJa7",
+        "signature": "2kwnJoVVg6D88ANjwh9HxHqWSGPrumDpjBKLyW3myxtq3SV9XYZY3dvyDhREofmn3kg1J3hdkE8pVqXPwRmJzg1T"
+      }
+    ],
+    "simulations": [
+      {
+        "direction": "kusd to XOR",
+        "amountIn": "1000000000",
+        "amountOut": "994009000",
+        "slot": 481187005,
+        "computeUnits": 56261
+      },
+      {
+        "direction": "XOR to kusd",
+        "amountIn": "1000000000",
+        "amountOut": "994000000",
+        "slot": 481187006,
+        "computeUnits": 51961
+      }
+    ]
+  }
+}
