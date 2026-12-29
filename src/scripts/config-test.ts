@@ -24,6 +24,7 @@ const controlledKeys = [
   'RATE_LIMIT_GLOBAL_MAX',
   'RPC_RETRY_ATTEMPTS',
   'RPC_RETRY_BASE_DELAY_MS',
+  'RPC_TIMEOUT_MS',
 ] as const
 
 function withCleanConfigEnv<T>(overrides: Record<string, string>, callback: () => T): T {
@@ -52,6 +53,7 @@ const defaults = withCleanConfigEnv({}, loadConfig)
 assert.equal(defaults.port, 8788)
 assert.equal(defaults.rpcEndpoint, 'https://api.mainnet-beta.solana.com/')
 assert.equal(defaults.accountScanLimit, 150)
+assert.equal(defaults.rpcTimeoutMs, 15_000)
 assert.equal(defaults.batchAuctionProgramId, null)
 
 const validKey = '11111111111111111111111111111111'
@@ -77,6 +79,7 @@ const valid = withCleanConfigEnv(
     HTTP_BODY_LIMIT_BYTES: '32768',
     RPC_RETRY_ATTEMPTS: '5',
     RPC_RETRY_BASE_DELAY_MS: '0',
+    RPC_TIMEOUT_MS: '9000',
   },
   loadConfig,
 )
@@ -87,6 +90,7 @@ assert.equal(valid.cacheTtlMs, 0)
 assert.equal(valid.batchAuctionProgramId?.toBase58(), validKey)
 assert.deepEqual(valid.trustedProxyCidrs, ['10.0.0.0/8', '2001:db8::/32'])
 assert.equal(valid.httpBodyLimitBytes, 32768)
+assert.equal(valid.rpcTimeoutMs, 9000)
 
 for (const [overrides, expected] of [
   [{ PORT: '8788oops' }, /PORT must be an integer/],
@@ -115,6 +119,8 @@ for (const [overrides, expected] of [
   [{ HTTP_BODY_LIMIT_BYTES: '1023' }, /HTTP_BODY_LIMIT_BYTES must be an integer/],
   [{ RPC_RETRY_ATTEMPTS: '0' }, /RPC_RETRY_ATTEMPTS must be an integer/],
   [{ RPC_RETRY_BASE_DELAY_MS: '-1' }, /RPC_RETRY_BASE_DELAY_MS must be an integer/],
+  [{ RPC_TIMEOUT_MS: '0' }, /RPC_TIMEOUT_MS must be an integer/],
+  [{ RPC_TIMEOUT_MS: '2147483648' }, /RPC_TIMEOUT_MS must be an integer/],
 ] as Array<[Record<string, string>, RegExp]>) {
   expectConfigFailure(overrides, expected)
 }

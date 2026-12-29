@@ -13,7 +13,8 @@
     "dev": "tsx src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "test": "tsx src/scripts/config-test.ts && tsx src/scripts/smoke.ts && tsx src/scripts/deployment-manifest-test.ts && tsx src/scripts/production-smoke-adversarial-test.ts && tsx src/scripts/indexer-service-test.ts",
+    "start:testnet": "tsx src/scripts/serve-testnet.ts",
+    "test": "tsx src/scripts/config-test.ts && tsx src/scripts/smoke.ts && tsx src/scripts/deployment-manifest-test.ts && tsx src/scripts/production-smoke-adversarial-test.ts && tsx src/scripts/indexer-service-test.ts && tsx src/scripts/testnet-trades-test.ts && tsx src/scripts/testnet-indexer-test.ts",
     "smoke:production": "tsx src/scripts/production-smoke.ts",
     "generate:deployment-evidence-template": "bash scripts/generate-deployment-evidence-template.sh",
     "audit:deployment-evidence": "bash scripts/audit-deployment-evidence.sh",
@@ -24,6 +25,7 @@
   },
   "dependencies": {
     "@solana/web3.js": "^1.98.4",
+    "bs58": "^6.0.0",
     "fastify": "5.12.7",
     "pino": "^10.3.0"
   },

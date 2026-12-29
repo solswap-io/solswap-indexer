@@ -23,6 +23,7 @@ export type Config = {
   rateLimitGlobalMax: number
   rpcRetryAttempts: number
   rpcRetryBaseDelayMs: number
+  rpcTimeoutMs: number
 }
 
 function envString(key: string): string | null {
@@ -235,5 +236,6 @@ export function loadConfig(): Config {
     rateLimitGlobalMax: envInt('RATE_LIMIT_GLOBAL_MAX', 10_000, { min: 1 }),
     rpcRetryAttempts: envInt('RPC_RETRY_ATTEMPTS', 3, { min: 1 }),
     rpcRetryBaseDelayMs: envInt('RPC_RETRY_BASE_DELAY_MS', 250, { min: 0 }),
+    rpcTimeoutMs: envInt('RPC_TIMEOUT_MS', 15_000, { min: 1, max: 2_147_483_647 }),
   }
 }

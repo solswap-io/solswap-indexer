@@ -50,6 +50,7 @@ function testConfig(overrides: Partial<Config> = {}): Config {
     rateLimitGlobalMax: 10_000,
     rpcRetryAttempts: 3,
     rpcRetryBaseDelayMs: 0,
+    rpcTimeoutMs: 15_000,
     ...overrides,
   }
 }
@@ -265,6 +266,13 @@ async function testWalletRoutes() {
   assert.equal(batch.statusCode, 200)
   assert.equal(batch.json().total, 1)
 
+  const repeated = await app.inject({
+    method: 'POST', url: '/api/indexer/v1/tokens/metadata',
+    payload: { mints: [VALID_MINT, VALID_WALLET, VALID_MINT] },
+  })
+  assert.equal(repeated.statusCode, 200)
+  assert.deepEqual(repeated.json().tokens.map((t: { mint: string }) => t.mint), [VALID_MINT, VALID_WALLET])
+
   const openapi = await app.inject({ method: 'GET', url: '/api/indexer/v1/openapi.json' })
   assert.equal(openapi.statusCode, 200)
   assert.ok(openapi.json().paths['/api/indexer/v1/accounts/{wallet}/balances'])
@@ -319,6 +327,15 @@ async function testNegativeRoutes() {
   })
   assert.equal(nonStringMint.statusCode, 400)
   assert.equal(nonStringMint.json().error, 'invalid_mints')
+
+  for (const key of ['1'.repeat(33), 'z'.repeat(44), '0'.repeat(43), 'z'.repeat(60_000)]) {
+    const response = await app.inject({
+      method: 'POST', url: '/api/indexer/v1/tokens/metadata',
+      payload: { mints: [VALID_MINT, key] },
+    })
+    assert.equal(response.statusCode, 400)
+    assert.equal(response.json().error, 'invalid_mint')
+  }
 
   const tooManyMints = await app.inject({
     method: 'POST',
@@ -398,6 +415,22 @@ async function testRateLimit() {
   assert.equal(bounded.check('c', 1).scope, 'capacity')
   assert.equal(bounded.trackedKeyCount, 2)
 
+  const staggered = new BoundedRateLimiter({
+    windowMs: 100, max: 2, maxKeys: 2, globalWindowMs: 60000, globalMax: 100,
+  })
+  assert.equal(staggered.check('a', 1000).allowed, true)
+  assert.equal(staggered.check('b', 1050).allowed, true)
+  assert.equal(staggered.check('a', 1099).allowed, true)
+  assert.equal(staggered.check('c', 1099).resetAt, 1100)
+  assert.equal(staggered.check('c', 1100).allowed, true, 'reuse expired capacity immediately')
+  assert.equal(staggered.check('b', 1101).remaining, 0, 'keep active counters')
+  assert.equal(staggered.check('b', 1101).allowed, false)
+  assert.equal(staggered.check('d', 900).resetAt, 1150)
+  assert.equal(staggered.check('a', 1150).allowed, true)
+  assert.equal(staggered.check('c', 1199).remaining, 0)
+  assert.equal(staggered.check('e', 1300).allowed, true)
+  assert.equal(staggered.trackedKeyCount, 1)
+
   const global = new BoundedRateLimiter({
     windowMs: 1000,
     max: 100,
@@ -415,14 +448,16 @@ async function testRpcRetry() {
   const service = new IndexerService(testConfig({ rpcRetryAttempts: 3, rpcRetryBaseDelayMs: 0 }))
   let attempts = 0
   ;(service as any).connection = {
-    async getAccountInfo() {
+    async getGenesisHash() { return SOLANA_MAINNET_GENESIS_HASH },
+    async getSlot() { return 100 },
+    async getAccountInfoAndContext() {
       attempts += 1
       if (attempts < 3) {
         const error = new Error('temporarily unavailable')
         ;(error as any).status = 503
         throw error
       }
-      return null
+      return { context: { slot: 100 }, value: null }
     },
   }
 

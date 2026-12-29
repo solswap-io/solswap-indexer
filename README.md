@@ -32,6 +32,53 @@ npm run build
 npm start
 ```
 
+## Testnet trade history
+
+Run the read-only Stats service with Node 22 or newer. The default deployment
+directory is `../solswap/scripts`. You can pass another directory containing
+`testnet_programs.json` and `testnet_mints.json` as the first argument.
+
+```bash
+npm run start:testnet
+curl http://127.0.0.1:18789/api/indexer/v1/health
+curl http://127.0.0.1:18789/api/indexer/v1/markets/59go3WQeFqBu2GFa6uKgtBuASqHLZys5a4Zfvwv36rrc/trades
+```
+
+This launcher binds to loopback, checks Solana testnet's genesis hash and
+finalized slot, and reads the SPL mint decimals. It exposes health and
+`GET /api/indexer/v1/markets/{batchMarket}/trades` for the configured SS, USDT
+and USDC markets quoted in XOR. Each response identifies both the batch market
+and the DLMM pool. Trades are newest first. Amounts and prices use token units.
+
+On startup the service pages backward through finalized signatures for each
+market and pool. It counts executed pool swaps and nonempty auction clearings.
+An empty or pruned archive without verified creation records yields
+`complete: false`. The first scan can take several minutes under public RPC
+rate limits. Concurrent requests for one market share a scan. Health checks
+and scans share cluster verification only while it is in progress. Signature
+requests require an RPC context at least as recent as the verified finalized
+slot and the route's last complete checkpoint slot, when available.
+
+After a complete scan, each refresh checks the latest 32 signatures first and
+pages back to the saved signature or verified market creation. Inconsistent
+checkpoint metadata, out-of-order slots and repeated executions at the
+checkpoint boundary stop the refresh without replacing the saved history.
+The pool scan can reuse up to 32 finalized transactions from the batch scan.
+Once a page reaches the checkpoint, the indexer can pair missing transactions
+across cache hits while preserving signature order. It still requests at most
+two transactions per batch and groups epoch reads across up to 32 transactions.
+The transaction cache lasts for one refresh.
+
+The service merges the two ordered histories, listing auction trades first
+for equal slots. It caches encoded responses up to 2 MiB and can reuse the
+trade array's JSON when only the sync time or stale flag changes. Larger
+responses still include the full history. During a brief RPC outage the
+service can return the last complete result for up to five minutes with
+`stale: true` and the original `syncedAt`. A clock rollback past the scan
+time forces a refresh and disables that fallback. History rebuilds on restart.
+
+The production entry point and its mainnet identity checks are unchanged.
+
 ## Production Container
 ```bash
 docker build -t si-indexer:release .
@@ -93,6 +140,7 @@ Environment variables:
 - `RATE_LIMIT_GLOBAL_MAX` (default: `10000`)
 - `RPC_RETRY_ATTEMPTS` (default: `3`)
 - `RPC_RETRY_BASE_DELAY_MS` (default: `250`)
+- `RPC_TIMEOUT_MS` sets the per-attempt mainnet RPC deadline in milliseconds and defaults to `15000`.
 
 ## API
 - `GET /api/indexer/v1/health`
@@ -120,17 +168,84 @@ Wallet clients use these fields to require transfer-fee acknowledgement and
 transfer-hook extra-account resolution before constructing Token-2022 sends.
 
 ## Notes
+- The mainnet service keeps up to 512 completed results per process and evicts
+  the least recently used first. `CACHE_TTL_MS=0` disables result storage.
+  Concurrent requests can still share work. Wallet swap filters share one scan
+  per wallet. Spot position summaries expire with that same scan. Candle
+  intervals, limits and the overview share one scan per market. The candle
+  scan skips transaction detail requests for signatures marked as failed.
+  Each interval builds only the requested number of nonempty candles.
+  Larger requests extend that interval from the same scan. The overview
+  uses the latest 48 nonempty hourly candles. Callers receive separate
+  copies of candles, overviews and pending intents.
+- A short first page of wallet transactions can use a concurrent full scan
+  of the same wallet at the same minimum slot. The short page keeps its own
+  limit and cursor. Requests for older pages remain separate. An isolated
+  short request never asks for extra signatures. Shared reads validate the
+  full RPC page before returning a prefix and discard temporary balance
+  totals when the readers finish. Swap results are copied before returning
+  so callers cannot change the cost basis used by later position queries.
+- When all three swap route programs are unset, swaps and spot positions
+  still check the cluster on a cache miss. They return empty results without
+  requesting wallet signatures or transaction details.
+- Wallet transactions, swaps and candles share overlapping RPC reads by
+  signature while those reads are in progress. The service discards parsed
+  transactions after processing. It rejects duplicate signatures, incomplete
+  batches and conflicts with the requested signature, slot, block time or execution status.
+  If a transaction omits its block time, the signature time also applies to
+  swaps, positions and market candles.
+  An explicit RPC `null` still produces a wallet history entry with no details.
+- Wallet balances, account state and transaction history reject negative,
+  fractional or unsafe JavaScript integers for lamport amounts. This includes
+  values above `Number.MAX_SAFE_INTEGER`, where precision can be lost during RPC parsing.
+  An unsafe numeric `rentEpoch` is reported as `null` to avoid publishing a
+  rounded epoch as an exact string.
+- A balance read can take its lamports from an active state request for
+  the same wallet at the same minimum slot. An explicit null account means
+  zero lamports. If the state read fails, both readers can retry. A balance
+  request on its own still uses `getBalance`, even if a completed state
+  response is cached.
+- Direct TypeScript callers share frozen health, wallet state, balance and
+  mint records, including fee schedules and hook details. Asset lists and
+  metadata batches have their own arrays of these read-only records. HTTP
+  clients receive ordinary JSON.
+- Metadata batches preserve the first occurrence of each mint. Up to 100
+  uncached mints from single or batch requests in the same event-loop turn
+  share one RPC read. A missing response row or invalid context slot fails
+  that read. An explicit RPC `null` at a valid slot means the mint does
+  not exist. Invalid supplies and decimals cannot be cached as missing data.
+- Concurrent pending-intent requests for a market share its live auction
+  window and can join a chart's in-flight configuration read. A later
+  intent cache miss checks the window again even when the chart is cached.
+  Wallets with the same minimum slot can share an account read, with each
+  wallet's adjacent epochs kept together.
+- Market overviews and cluster health checks can share an in-flight slot
+  request. A new overview always needs a live slot. Market and epoch
+  accounts are read in separate groups of at most 100 with the same
+  minimum slot. The service requests only the bytes needed by each auction
+  decoder. Epoch selection cannot precede the market configuration snapshot.
 - Wallet APIs are read-only. Transaction simulation and broadcast must use the
   wallet's configured Solana RPC endpoint directly.
+- Mainnet wallet reads verify the cluster before sending wallet addresses or
+  wallet-derived intent addresses. Cluster checks are cached for up to five seconds.
 - Wallet-facing amounts are raw integer strings. UI amount strings are derived
   display helpers and must not be used for accounting.
-- Solana RPC reads use bounded retry with exponential backoff for transient
-  timeout, 429, and 5xx-style failures.
+- Mainnet RPC calls use one retry budget including the first attempt. The
+  indexer uses exponential backoff for transient failures and honors
+  `Retry-After` up to five seconds. Longer cooldowns end the current read.
+  Configure the final RPC endpoint directly because redirects are disabled.
 - Forwarded client addresses are honored only from explicitly trusted proxy
   CIDRs; `docker-compose.production.yml` publishes the hardened runtime on
   loopback only.
 - Wallet swap history is inferred from parsed token balance deltas for transactions routed through configured Batch/DLMM/RFQ program IDs.
 - Market candles and overview are currently implemented for Batch markets using vault deltas and epoch state.
+- Set `BATCH_AUCTION_PROGRAM_ID` to check Batch account ownership. Candle data
+  requires both balances for each vault. The indexer rejects invalid or
+  duplicate balance indices and inconsistent decimals for a vault within
+  a scan. Swap and candle calculations subtract raw token amounts before
+  converting the changes to display units. Vault amounts with at most 15
+  digits each fit exactly in JavaScript integers. Larger amounts use bigint
+  subtraction before conversion, preserving small changes on large balances.
 - USD values are derived from `QUOTE_USD_RATE`; when SS is the quote asset, the default is `1`.
 
 ## Local executable-line coverage

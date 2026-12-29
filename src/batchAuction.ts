@@ -5,27 +5,23 @@ const SEED_BATCH = new TextEncoder().encode('batch_auction')
 const SEED_INTENT = new TextEncoder().encode('intent')
 const SEED_EPOCH = new TextEncoder().encode('epoch')
 
+// The indexer only needs these account prefixes. Use the same lengths for
+// RPC data slices and for checking that decoders received every field.
+export const MARKET_CONFIG_BYTES = 348
+export const EPOCH_STATE_BYTES = 98
+export const INTENT_BYTES = 164
+
 function readPubkey(data: Uint8Array, offset: number): PublicKey {
-  return new PublicKey(data.slice(offset, offset + 32))
+  return new PublicKey(data.subarray(offset, offset + 32))
 }
 
-function readU16LE(data: Uint8Array, offset: number): number {
-  return new DataView(data.buffer, data.byteOffset + offset, 2).getUint16(0, true)
-}
-
-function readU64LE(data: Uint8Array, offset: number): bigint {
-  return new DataView(data.buffer, data.byteOffset + offset, 8).getBigUint64(0, true)
-}
-
-function readU128LE(data: Uint8Array, offset: number): bigint {
-  let value = 0n
-  for (let i = 0; i < 16; i += 1) {
-    value |= BigInt(data[offset + i] ?? 0) << BigInt(i * 8)
-  }
-  return value
+function readU128LE(data: DataView, offset: number): bigint {
+  return data.getBigUint64(offset, true) | (data.getBigUint64(offset + 8, true) << 64n)
 }
 
 function u64LeBytes(value: bigint): Uint8Array {
+  // DataView silently wraps integers that exceed the seed width.
+  if (value < 0n || value > 0xffff_ffff_ffff_ffffn) throw new Error('invalid_batch_epoch')
   const out = new Uint8Array(8)
   new DataView(out.buffer).setBigUint64(0, value, true)
   return out
@@ -41,14 +37,15 @@ export type BatchMarketConfig = {
 }
 
 export function decodeMarketConfig(data: Uint8Array): BatchMarketConfig {
-  if (data.length < 348) throw new Error('invalid_market_config')
+  if (data.length < MARKET_CONFIG_BYTES) throw new Error('invalid_market_config')
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   return {
     mintToken: readPubkey(data, 2),
     mintXor: readPubkey(data, 34),
     vaultToken: readPubkey(data, 66),
     vaultXor: readPubkey(data, 98),
-    auctionDurationSlots: readU64LE(data, 324),
-    scheduleStartSlot: readU64LE(data, 332),
+    auctionDurationSlots: view.getBigUint64(324, true),
+    scheduleStartSlot: view.getBigUint64(332, true),
   }
 }
 
@@ -62,15 +59,16 @@ export type BatchEpochState = {
 }
 
 export function decodeEpochState(data: Uint8Array): BatchEpochState {
-  if (data.length < 98) throw new Error('invalid_epoch_state')
+  if (data.length < EPOCH_STATE_BYTES) throw new Error('invalid_epoch_state')
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   return {
-    epoch: readU64LE(data, 34),
+    epoch: view.getBigUint64(34, true),
     cleared: (data[42] ?? 0) !== 0,
-    priceQ64_64: readU128LE(data, 50),
+    priceQ64_64: readU128LE(view, 50),
     // 66 holds the observed price deviation.
-    totalTokenSupply: readU64LE(data, 74),
-    totalTokenDemand: readU64LE(data, 82),
-    totalTokenCleared: readU64LE(data, 90),
+    totalTokenSupply: view.getBigUint64(74, true),
+    totalTokenDemand: view.getBigUint64(82, true),
+    totalTokenCleared: view.getBigUint64(90, true),
   }
 }
 
@@ -91,21 +89,22 @@ export type BatchIntent = {
 }
 
 export function decodeIntent(data: Uint8Array): BatchIntent {
-  if (data.length < 164) throw new Error('invalid_intent')
+  if (data.length < INTENT_BYTES) throw new Error('invalid_intent')
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   return {
-    epoch: readU64LE(data, 66),
+    epoch: view.getBigUint64(66, true),
     side: data[74] ?? 0,
-    amountIn: readU64LE(data, 82),
-    maxDeviationBps: readU16LE(data, 90),
-    minOut: readU64LE(data, 92),
+    amountIn: view.getBigUint64(82, true),
+    maxDeviationBps: view.getUint16(90, true),
+    minOut: view.getBigUint64(92, true),
     cleared: (data[108] ?? 0) !== 0,
     cancelled: (data[109] ?? 0) !== 0,
     claimed: (data[110] ?? 0) !== 0,
-    priceQ64_64: readU128LE(data, 116),
-    filledIn: readU64LE(data, 132),
-    amountOut: readU64LE(data, 140),
-    refundIn: readU64LE(data, 148),
-    feeXor: readU64LE(data, 156),
+    priceQ64_64: readU128LE(view, 116),
+    filledIn: view.getBigUint64(132, true),
+    amountOut: view.getBigUint64(140, true),
+    refundIn: view.getBigUint64(148, true),
+    feeXor: view.getBigUint64(156, true),
   }
 }
 

@@ -7,6 +7,7 @@ export type RateLimitResult = {
 }
 
 type Bucket = { count: number; resetAt: number }
+type ClientBucket = Bucket & { key: string; next?: ClientBucket }
 
 export type BoundedRateLimiterOptions = {
   windowMs: number
@@ -18,13 +19,18 @@ export type BoundedRateLimiterOptions = {
 
 /** Fixed-window limiter with bounded identity state and a process-wide backstop. */
 export class BoundedRateLimiter {
-  private readonly clients = new Map<string, Bucket>()
+  private readonly clients = new Map<string, ClientBucket>()
   private global: Bucket = { count: 0, resetAt: 0 }
-  private lastCleanup = 0
+  private oldest?: ClientBucket
+  private newest?: ClientBucket
+  private lastCheck = 0
 
   constructor(private readonly options: BoundedRateLimiterOptions) {}
 
   check(key: string, now = Date.now()): RateLimitResult {
+    // Keep fixed-window expiries in insertion order even if the wall clock steps back.
+    now = Math.max(now, this.lastCheck)
+    this.lastCheck = now
     this.cleanup(now)
     if (this.global.resetAt <= now) {
       this.global = { count: 0, resetAt: now + this.options.globalWindowMs }
@@ -41,17 +47,20 @@ export class BoundedRateLimiter {
     }
 
     let bucket = this.clients.get(key)
-    if (!bucket || bucket.resetAt <= now) {
-      if (!bucket && this.clients.size >= this.options.maxKeys) {
+    if (!bucket) {
+      if (this.clients.size >= this.options.maxKeys) {
         return {
           allowed: false,
           limit: this.options.max,
           remaining: 0,
-          resetAt: this.global.resetAt,
+          resetAt: this.oldest?.resetAt ?? this.global.resetAt,
           scope: 'capacity',
         }
       }
-      bucket = { count: 0, resetAt: now + this.options.windowMs }
+      bucket = { key, count: 0, resetAt: now + this.options.windowMs }
+      if (this.newest) this.newest.next = bucket
+      else this.oldest = bucket
+      this.newest = bucket
       this.clients.set(key, bucket)
     }
     bucket.count += 1
@@ -69,11 +78,11 @@ export class BoundedRateLimiter {
   }
 
   private cleanup(now: number): void {
-    const interval = Math.max(1_000, Math.min(this.options.windowMs, 10_000))
-    if (now - this.lastCleanup < interval) return
-    this.lastCleanup = now
-    for (const [key, bucket] of this.clients) {
-      if (bucket.resetAt <= now) this.clients.delete(key)
+    // Hits never extend the window. Each bucket enters and leaves the queue once.
+    while (this.oldest && this.oldest.resetAt <= now) {
+      this.clients.delete(this.oldest.key)
+      this.oldest = this.oldest.next
     }
+    if (!this.oldest) this.newest = undefined
   }
 }

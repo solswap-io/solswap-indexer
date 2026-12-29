@@ -5,25 +5,25 @@ export type CandleInterval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d'
 export type SolanaTokenProgram = 'spl-token' | 'token-2022'
 export type SolanaTransactionStatus = 'success' | 'failed'
 
-export type TokenTransferFee = {
+export type TokenTransferFee = Readonly<{
   epoch: string | null
   maximumFee: string | null
   transferFeeBasisPoints: number | null
-}
+}>
 
-export type TokenTransferFeeConfig = {
+export type TokenTransferFeeConfig = Readonly<{
   transferFeeConfigAuthority: string | null
   withdrawWithheldAuthority: string | null
   withheldAmount: string | null
   olderTransferFee: TokenTransferFee | null
   newerTransferFee: TokenTransferFee | null
-}
+}>
 
-export type TokenTransferHook = {
+export type TokenTransferHook = Readonly<{
   authority: string | null
   programId: string | null
   extraAccountMetasAddress: string | null
-}
+}>
 
 export type WalletSwapRecord = {
   id: string
@@ -143,15 +143,15 @@ export type MarketCandlesResponse = {
   candles: MarketCandle[]
 }
 
-export type SolanaNativeBalance = {
+export type SolanaNativeBalance = Readonly<{
   type: 'native'
   mint: 'SOL'
   lamports: string
   decimals: 9
   uiAmountString: string
-}
+}>
 
-export type SolanaTokenBalance = {
+export type SolanaTokenBalance = Readonly<{
   type: 'token'
   accountAddress: string
   mint: string
@@ -165,15 +165,15 @@ export type SolanaTokenBalance = {
   isNative: boolean
   delegatedAmount: string | null
   rentExemptReserve: string | null
-}
+}>
 
-export type WalletBalancesResponse = {
+export type WalletBalancesResponse = Readonly<{
   wallet: string
   native: SolanaNativeBalance
-  tokens: SolanaTokenBalance[]
+  tokens: readonly SolanaTokenBalance[]
   total: number
   syncedAt: number
-}
+}>
 
 export type WalletAsset = SolanaNativeBalance | SolanaTokenBalance
 
@@ -184,7 +184,7 @@ export type WalletAssetsResponse = {
   syncedAt: number
 }
 
-export type WalletStateResponse = {
+export type WalletStateResponse = Readonly<{
   wallet: string
   exists: boolean
   lamports: string
@@ -193,7 +193,7 @@ export type WalletStateResponse = {
   rentEpoch: string | null
   dataLength: number
   syncedAt: number
-}
+}>
 
 export type TokenBalanceChange = {
   mint: string
@@ -226,12 +226,12 @@ export type WalletTransactionsResponse = {
   transactions: WalletTransactionRecord[]
 }
 
-export type TokenMetadata = {
+export type TokenMetadata = Readonly<{
   mint: string
   exists: boolean
   program: SolanaTokenProgram | 'unknown'
   programId: string | null
-  extensions: string[]
+  extensions: readonly string[]
   transferFeeConfig: TokenTransferFeeConfig | null
   transferHook: TokenTransferHook | null
   decimals: number | null
@@ -244,7 +244,7 @@ export type TokenMetadata = {
   symbol: string | null
   uri: string | null
   syncedAt: number
-}
+}>
 
 export type TokenMetadataResponse = TokenMetadata
 

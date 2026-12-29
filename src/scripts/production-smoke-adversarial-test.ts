@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
+import { mock } from 'node:test'
 import { resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
@@ -311,15 +312,23 @@ const main = async () => {
   ;(invalidLatestSlot['/api/indexer/v1/health'].body as Record<string, unknown>).latestSlot = 0
   await assertSmokeRejects(invalidLatestSlot, /health latestSlot must be a positive safe integer/)
 
-  const staleHealth = validRoutes()
-  ;(staleHealth['/api/indexer/v1/health'].body as Record<string, unknown>).syncedAt =
-    Math.floor(Date.now() / 1000) - 121
-  await assertSmokeRejects(staleHealth, /health syncedAt must be within 120 seconds/)
-
-  const futureHealth = validRoutes()
-  ;(futureHealth['/api/indexer/v1/health'].body as Record<string, unknown>).syncedAt =
-    Math.floor(Date.now() / 1000) + 31
-  await assertSmokeRejects(futureHealth, /health syncedAt must be within 120 seconds/)
+  // Crossing a wall-clock second during HTTP would turn +31 into an allowed
+  // +30. Hold only Date.now steady for these checks, leaving timers live.
+  const timedRoutes = validRoutes()
+  const health = timedRoutes['/api/indexer/v1/health'].body as Record<string, unknown>
+  await withServer(timedRoutes, async baseUrl => {
+    const now = Date.now()
+    const clock = mock.method(Date, 'now', () => now)
+    try {
+      for (const offset of [-121, -120, 30, 31]) {
+        health.syncedAt = Math.floor(now / 1000) + offset
+        if (offset === -120 || offset === 30) await runProductionSmoke(baseUrl)
+        else await assert.rejects(() => runProductionSmoke(baseUrl), /health syncedAt must be within 120 seconds/)
+      }
+    } finally {
+      clock.mock.restore()
+    }
+  })
 
   const missingServiceInfo = validRoutes()
   delete missingServiceInfo['/api/indexer/v1/service-info']

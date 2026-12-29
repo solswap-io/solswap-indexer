@@ -1,8 +1,8 @@
 import Fastify, { type FastifyReply } from 'fastify'
 import pino from 'pino'
-import { PublicKey } from '@solana/web3.js'
 
 import { loadConfig, type Config } from './config'
+import { isSolanaAddress } from './solanaIdentity'
 import { IndexerService } from './indexerService'
 import type { CandleInterval } from './models'
 import { openApiSpec } from './openapi'
@@ -38,16 +38,9 @@ type IndexerServiceApi = Pick<
 >
 
 function normalizePublicKey(value: unknown, reply: FastifyReply): string | null {
-  if (typeof value !== 'string') {
-    reply.status(400)
-    return null
-  }
-  try {
-    return new PublicKey(value).toBase58()
-  } catch {
-    reply.status(400)
-    return null
-  }
+  if (isSolanaAddress(value)) return value
+  reply.status(400)
+  return null
 }
 
 function queryString(value: unknown): string | undefined | null {
@@ -96,7 +89,7 @@ export function safeErrorLogContext(error: unknown) {
   return errorCode ? { errorName, errorCode } : { errorName }
 }
 
-export function buildApp(config: Config = loadConfig(), service: IndexerServiceApi = new IndexerService(config)) {
+export function createHttpServer(config: Config) {
   const app = Fastify({
     logger: false,
     bodyLimit: config.httpBodyLimitBytes,
@@ -109,43 +102,6 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
     globalWindowMs: config.rateLimitGlobalWindowMs,
     globalMax: config.rateLimitGlobalMax,
   })
-  const serviceInfo = {
-    schemaVersion: 1,
-    ...serviceIdentity,
-    serviceName: 'Solswap Indexer',
-    publicBaseUrl: 'https://si.soramitsu.io',
-    readOnly: true,
-    capabilities: [
-      'wallet-balances',
-      'wallet-assets',
-      'wallet-state',
-      'wallet-transactions',
-      'token-metadata',
-      'token-metadata-batch',
-      'token-2022-extension-metadata',
-      'solswap-swaps',
-      'spot-positions',
-      'pending-intents',
-      'market-candles',
-      'market-overview',
-    ],
-    endpoints: {
-      health: '/api/indexer/v1/health',
-      openapi: '/api/indexer/v1/openapi.json',
-      balances: '/api/indexer/v1/accounts/{wallet}/balances',
-      assets: '/api/indexer/v1/accounts/{wallet}/assets',
-      state: '/api/indexer/v1/accounts/{wallet}/state',
-      transactions: '/api/indexer/v1/accounts/{wallet}/txs',
-      tokenMetadata: '/api/indexer/v1/tokens/{mint}/metadata',
-      tokenMetadataBatch: '/api/indexer/v1/tokens/metadata',
-      swaps: '/api/indexer/v1/accounts/{wallet}/swaps',
-      spotPositions: '/api/indexer/v1/accounts/{wallet}/spot-positions',
-      pendingIntents: '/api/indexer/v1/accounts/{wallet}/pending-intents',
-      marketCandles: '/api/indexer/v1/markets/{marketAddress}/candles',
-      marketOverview: '/api/indexer/v1/markets/{marketAddress}/overview',
-    },
-  }
-
   app.addHook('onRequest', async (request, reply) => {
     reply.header('access-control-allow-origin', config.corsAllowOrigin)
     reply.header('access-control-allow-methods', 'GET,POST,OPTIONS')
@@ -187,6 +143,48 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
     logger.error(safeErrorLogContext(error), 'request failed')
     reply.status(500).send(errorBody('internal_error'))
   })
+
+  return app
+}
+
+export function buildApp(config: Config = loadConfig(), service: IndexerServiceApi = new IndexerService(config)) {
+  const app = createHttpServer(config)
+  const serviceInfo = {
+    schemaVersion: 1,
+    ...serviceIdentity,
+    serviceName: 'Solswap Indexer',
+    publicBaseUrl: 'https://si.soramitsu.io',
+    readOnly: true,
+    capabilities: [
+      'wallet-balances',
+      'wallet-assets',
+      'wallet-state',
+      'wallet-transactions',
+      'token-metadata',
+      'token-metadata-batch',
+      'token-2022-extension-metadata',
+      'solswap-swaps',
+      'spot-positions',
+      'pending-intents',
+      'market-candles',
+      'market-overview',
+    ],
+    endpoints: {
+      health: '/api/indexer/v1/health',
+      openapi: '/api/indexer/v1/openapi.json',
+      balances: '/api/indexer/v1/accounts/{wallet}/balances',
+      assets: '/api/indexer/v1/accounts/{wallet}/assets',
+      state: '/api/indexer/v1/accounts/{wallet}/state',
+      transactions: '/api/indexer/v1/accounts/{wallet}/txs',
+      tokenMetadata: '/api/indexer/v1/tokens/{mint}/metadata',
+      tokenMetadataBatch: '/api/indexer/v1/tokens/metadata',
+      swaps: '/api/indexer/v1/accounts/{wallet}/swaps',
+      spotPositions: '/api/indexer/v1/accounts/{wallet}/spot-positions',
+      pendingIntents: '/api/indexer/v1/accounts/{wallet}/pending-intents',
+      marketCandles: '/api/indexer/v1/markets/{marketAddress}/candles',
+      marketOverview: '/api/indexer/v1/markets/{marketAddress}/overview',
+    },
+  }
 
   app.get('/api/indexer/v1/health', async () => ({
     ok: true,
@@ -247,7 +245,7 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
     }
 
     const mints: string[] = []
-    for (const mintValue of body.mints) {
+    for (const mintValue of new Set(body.mints)) {
       if (typeof mintValue !== 'string') {
         reply.status(400)
         return errorBody('invalid_mints')
