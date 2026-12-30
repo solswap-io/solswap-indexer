@@ -8,6 +8,7 @@ import type { CandleInterval } from './models'
 import { openApiFor } from './openapi'
 import { networks } from './solanaIdentity'
 import { BoundedRateLimiter } from './rateLimit'
+import { validSignature } from './spotHistory'
 
 const logger = pino({
   level: process.env.LOG_LEVEL ?? 'info',
@@ -36,7 +37,7 @@ type IndexerServiceApi = Pick<
   | 'getPrimitiveMarkets'
   | 'getPrimitiveMarketOverview'
   | 'getPrimitiveMarketHistory'
->
+> & Partial<Pick<IndexerService, 'getSpotHistory'>>
 
 function normalizePublicKey(value: unknown, reply: FastifyReply): string | null {
   if (typeof value !== 'string') {
@@ -161,6 +162,9 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
       tokenMetadata: '/api/indexer/v1/tokens/{mint}/metadata',
       tokenMetadataBatch: '/api/indexer/v1/tokens/metadata',
       swaps: '/api/indexer/v1/accounts/{wallet}/swaps',
+      walletLiquidity: '/api/indexer/v1/accounts/{wallet}/liquidity',
+      marketLiquidity: '/api/indexer/v1/markets/{marketAddress}/liquidity',
+      marketSwaps: '/api/indexer/v1/markets/{marketAddress}/swaps',
       spotPositions: '/api/indexer/v1/accounts/{wallet}/spot-positions',
       pendingIntents: '/api/indexer/v1/accounts/{wallet}/pending-intents',
       marketCandles: '/api/indexer/v1/markets/{marketAddress}/candles',
@@ -198,6 +202,20 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
     }
   })
 
+  // A provider can change clusters after startup. Apply the same short-lived
+  // identity check before all data handlers, including cache hits and batches.
+  // Keep static API documentation and the process metrics available for recovery.
+  const staticRoutes = new Set(['/docs', '/openapi.json', '/api/indexer/v1/openapi.json', '/api/indexer/v1/metrics'])
+  app.addHook('preHandler', async (request, reply) => {
+    const route = request.routeOptions.url
+    if (!route || route === '/api/indexer/v1/health' || staticRoutes.has(route)) return
+    try {
+      await service.getClusterHealth()
+    } catch {
+      return reply.status(503).send(errorBody('cluster_unavailable'))
+    }
+  })
+
   app.setErrorHandler((error, _request, reply) => {
     const statusCode =
       error && typeof error === 'object' && 'statusCode' in error
@@ -216,12 +234,15 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
     reply.status(500).send(errorBody('internal_error'))
   })
 
-  app.get('/api/indexer/v1/health', async () => ({
-    ok: true,
-    ...serviceIdentity,
-    ...(await service.getClusterHealth()),
-    capabilities: service.getCapabilities(),
-  }))
+  app.get('/api/indexer/v1/health', async (_request, reply) => {
+    let health
+    try {
+      health = await service.getClusterHealth()
+    } catch {
+      return reply.status(503).send(errorBody('cluster_unavailable'))
+    }
+    return { ok: true, ...serviceIdentity, ...health, capabilities: service.getCapabilities() }
+  })
 
   app.get('/api/indexer/v1/service-info', async () => serviceInfo)
 
@@ -289,12 +310,49 @@ export function buildApp(config: Config = loadConfig(), service: IndexerServiceA
     return service.getTokenMetadataBatch(mints)
   })
 
+  async function finalizedHistory(reply: FastifyReply, kind: 'liquidity' | 'swaps', rawBefore: unknown,
+                                  wallet: string | null, address: string | null = null) {
+    const before = normalizeSignature(rawBefore, reply)
+    if (rawBefore != null && (!before || !validSignature(before))) return reply.status(400).send(errorBody('invalid_before'))
+    const market = service.getCapabilities().spotMarket
+    if (!market || !service.getSpotHistory) return reply.status(503).send(errorBody('spot_unavailable'))
+    if (address && address !== market.pool) return reply.status(404).send(errorBody('unsupported_market'))
+    reply.header('cache-control', 'no-store')
+    try {
+      return await service.getSpotHistory(kind, wallet, before)
+    } catch (error) {
+      logger.warn(safeErrorLogContext(error), 'finalized spot history unavailable')
+      return reply.status(503).send(errorBody('incomplete_' + (kind === 'swaps' ? 'trade' : 'liquidity') + '_history'))
+    }
+  }
+
+  for (const kind of ['liquidity', 'swaps'] as const) {
+    app.get('/api/indexer/v1/markets/:marketAddress/' + kind, async (request, reply) => {
+      const address = normalizePublicKey((request.params as { marketAddress: string }).marketAddress, reply)
+      if (!address) return errorBody('invalid_market')
+      return finalizedHistory(reply, kind, (request.query as { before?: unknown }).before, null, address)
+    })
+  }
+
+  app.get('/api/indexer/v1/accounts/:wallet/liquidity', async (request, reply) => {
+    const wallet = normalizePublicKey((request.params as { wallet: string }).wallet, reply)
+    if (!wallet) return errorBody('invalid_wallet')
+    return finalizedHistory(reply, 'liquidity', (request.query as { before?: unknown }).before, wallet)
+  })
+
   app.get('/api/indexer/v1/accounts/:wallet/swaps', async (request, reply) => {
     const params = request.params as { wallet: string }
-    const query = request.query as { marketKey?: string }
+    const query = request.query as { marketKey?: unknown; before?: unknown }
     const wallet = normalizePublicKey(params.wallet, reply)
     if (!wallet) return errorBody('invalid_wallet')
-    return service.getWalletSwaps(wallet, query.marketKey ?? null)
+    const marketKey = queryString(query.marketKey)
+    if (marketKey === null) return reply.status(400).send(errorBody('invalid_market'))
+    const market = service.getCapabilities().spotMarket
+    if (market && marketKey === market.baseMint + '::' + market.quoteMint) {
+      return finalizedHistory(reply, 'swaps', query.before, wallet)
+    }
+    if (query.before != null) return reply.status(400).send(errorBody('invalid_market'))
+    return service.getWalletSwaps(wallet, marketKey ?? null)
   })
 
   app.get('/api/indexer/v1/accounts/:wallet/spot-positions', async (request, reply) => {
@@ -408,6 +466,7 @@ function loadConfigOrExit(): Config {
 async function start() {
   const config = loadConfigOrExit()
   const service = new IndexerService(config)
+  await service.verifyMainnetDeployment()
   const app = buildApp(config, service)
 
   await app.listen({ host: config.host, port: config.port })

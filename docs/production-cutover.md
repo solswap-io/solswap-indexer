@@ -60,6 +60,7 @@ SOLSWAP_TRUSTED_PROXY_CIDRS=CHANGE_ME_PROXY_CIDR
 # COVER_PROGRAM_ID=CHANGE_ME_COVER_PROGRAM_ID
 # LAUNCHPAD_PROGRAM_ID=CHANGE_ME_LAUNCHPAD_PROGRAM_ID
 # XOR_MINT=CHANGE_ME_XOR_MINT
+# SS_MINT=CHANGE_ME_SS_MINT
 ```
 
 - The RPC provider must support JSON-RPC batches, `getProgramAccounts` with filters,
@@ -71,14 +72,29 @@ SOLSWAP_TRUSTED_PROXY_CIDRS=CHANGE_ME_PROXY_CIDR
 - Leave `QUOTE_USD_RATE` out. It is a fixed USD price of one XOR that also applies to
   past trades, so it is wrong as soon as the price moves. Without it USD amounts are
   `null` and the web app shows XOR amounts only. The indexer has no price feed.
-- Do not use the `indexer.env` that the deploy scripts of the programs repository
-  generate as this file. Take the program IDs and `XOR_MINT` from it. Its
-  `QUOTE_USD_RATE=1` is a placeholder that stops this service at startup, and it has
-  no `STABLESWAP_PROGRAM_ID`.
+- Copy program IDs, `SS_MINT` and `XOR_MINT` from the applied mainnet deployment's
+  `indexer.env`. The current mainnet generator includes `STABLESWAP_PROGRAM_ID`
+  and omits `QUOTE_USD_RATE`. Retain the private RPC and Compose settings above.
 - A program ID or mint that is not a valid key, such as a remaining placeholder,
   stops the service at startup, and the log names the variable.
-- Never use testnet program IDs here. The service accepts any valid key and would
-  report empty results for it.
+- Mainnet startup checks the genesis hash and a positive slot before listening.
+  Configured programs must be executable upgradeable-loader programs with the
+  correct ProgramData addresses. Both SS and XOR must be initialized SPL Token
+  mints. Configure `SS_MINT` only once the DLMM pool exists. It enables startup
+  validation of the finalized pool PDA, settings, mints and reserve vaults.
+  The indexer rejects duplicate keys, the system address and known testnet
+  addresses. Production API reads recheck cluster health using a cache of at
+  most five seconds. A failed check returns HTTP 503.
+- Compare the blocked addresses with the public program and web release files
+  from the indexer checkout before every build.
+
+  ```sh
+  node scripts/check-testnet-addresses.cjs ../release-programs ../web-release
+  ```
+
+  If there are new addresses, review the output of the same command with
+  `--print`, update `src/testnetAddresses.json` and rerun the check. Retain
+  older testnet addresses.
 
 ## 4. Deploy
 
@@ -144,23 +160,75 @@ rejects every commit that holds ready evidence. Then copy the file over
 
 ## 6. Turn on the Solswap programs
 
-After the mainnet programs are deployed, add the program IDs and `XOR_MINT` to the
-environment file and repeat steps 4 and 5; this is a new deployment ID. Compare the
-IDs that the service uses with the ones that were deployed:
+After deploying the mainnet programs and creating the pool, add the program IDs,
+`SS_MINT` and `XOR_MINT` to the environment file. Repeat steps 4 and 5 with a new
+deployment ID. Compare the service's IDs with the deployed addresses.
 
 ```sh
 curl -fsS https://si.soramitsu.io/api/indexer/v1/health
 ```
 
-`capabilities.routePrograms`, `capabilities.modulePrograms`, and
-`capabilities.quoteMint` must show them all. Open the portfolio of a wallet with known
+`capabilities.routePrograms`, `capabilities.modulePrograms`,
+`capabilities.quoteMint` and `capabilities.spotMarket` must show them all. Open the portfolio of a wallet with known
 positions. The web app gives up on a request after 4.5 seconds, so the first answer,
 which is not cached, must arrive faster than that.
 
-The owner decides which indexer host the mainnet web app uses. Until then its mainnet
-settings keep the placeholder `CHANGE_ME_SORACLOUD_ROUTE_HOST`. If the host is
-`si.soramitsu.io`, the release manifest and validators of the web app must accept it
-first.
+The owner must supply the reviewed mainnet indexer origin for the web app.
+Keep `CHANGE_ME_SORACLOUD_ROUTE_HOST` unresolved until then. The web validator
+and spot comparison currently classify SI and both registered Soracloud routes
+as testnet. If an operator migrates an existing route, independently verify the
+new deployment and review both validators before reclassifying that host.
+
+After the authorized deployment, compare the service at the applied release's
+`releaseDefaults.indexerHttpEndpoint` with the reviewed launch artifact.
+
+```sh
+npm run smoke:spot -- ../release-programs/tmp/mainnet-deploy/program-ids.json
+```
+
+The default smoke first validates the applied program and mint records and
+public HTTPS endpoints. The public RPC URL must be free of credentials, query
+strings and fragments. It checks all seven launch mints, including the pinned
+USDC and USDT addresses, and compares the indexer's four spot routes, ten
+read-only program IDs, mainnet identity, freshness and SS/XOR pool with this
+release. `--artifact-only` runs just the offline comparison of the deployment
+records. `--indexer-only` also checks the indexer's live health.
+
+The full command verifies mainnet genesis and one finalized RPC snapshot.
+It requires a live guardian, an active registry, a timelock, restricted pool
+creation, the configured DLMM and a funded SS/XOR pool. It checks SPL mint
+precision and the S3 and S3_LP authorities. Perps, options and primitives must
+be explicitly disabled in the registry. Their read-only program IDs are
+needed to verify those switches. The smoke makes no changes on chain.
+
+The command then checks all four public history routes. Use the pool from
+`capabilities.spotMarket.pool` and the canonical mint addresses in the query.
+
+| GET route | Content |
+| --- | --- |
+| `/api/indexer/v1/markets/{pool}/swaps` | Finalized DLMM fills, newest first |
+| `/api/indexer/v1/accounts/{wallet}/swaps?marketKey={ssMint}::{xorMint}` | Finalized SS/XOR fills for this wallet |
+| `/api/indexer/v1/markets/{pool}/liquidity` | LP events, live positions touched by this page and pool reserves |
+| `/api/indexer/v1/accounts/{wallet}/liquidity` | The same pool page filtered to this wallet |
+
+Use `nextBefore` as `before` until `hasMore` is false, even on pages with no
+matches. Pages scan up to 16 signatures or the configured scan limit, whichever
+is smaller. The wallet swap route scans the wallet's signatures. All other
+pages scan the pool. Unfiltered wallet swaps retain the general multi-route
+API. The provider must support finalized signature and parsed transaction
+history for the requested range. The service has no independent archive.
+
+Use the raw decimal strings and `baseDecimals` and `quoteDecimals` for accounting.
+Fees and SS rewards include only growth already posted to the position's bins.
+A closed position's range can be null if its opening instruction falls outside
+the bounded lookup. Current positions, reserves and growth use one finalized
+snapshot. A missing or contradictory required account, transaction or slot
+returns HTTP 503. Never treat it as an empty balance.
+
+Record the artifact hash, origin, observed slot and timestamp with the release.
+Verify program bytes, the approved RPC provider and live end-to-end fills
+independently. An empty history page alone cannot prove a trade or withdrawal.
+SI still needs its own production smoke and deployment evidence.
 
 ## 7. Release PR, tag, and release
 

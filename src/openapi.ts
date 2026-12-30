@@ -341,10 +341,59 @@ export const openApiFor = (identity: (typeof networks)[keyof typeof networks]) =
         },
       },
     },
+    '/api/indexer/v1/accounts/{wallet}/liquidity': {
+      get: {
+        summary: 'Finalized SS/XOR liquidity history',
+        parameters: [
+          { name: 'wallet', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'before', in: 'query', description: 'Next page cursor from nextBefore.', schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': { description: 'Finalized page with atomic token amounts and mint precisions.' },
+          '400': { description: 'Invalid address or signature.' },
+          '404': { description: 'Unsupported pool.' },
+          '503': { description: 'Incomplete history or unavailable spot configuration.' },
+        },
+      },
+    },
+    '/api/indexer/v1/markets/{marketAddress}/swaps': {
+      get: {
+        summary: 'Finalized SS/XOR swaps history',
+        parameters: [
+          { name: 'marketAddress', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'before', in: 'query', description: 'Next page cursor from nextBefore.', schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': { description: 'Finalized page with atomic token amounts and mint precisions.' },
+          '400': { description: 'Invalid address or signature.' },
+          '404': { description: 'Unsupported pool.' },
+          '503': { description: 'Incomplete history or unavailable spot configuration.' },
+        },
+      },
+    },
+    '/api/indexer/v1/markets/{marketAddress}/liquidity': {
+      get: {
+        summary: 'Finalized SS/XOR liquidity history',
+        parameters: [
+          { name: 'marketAddress', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'before', in: 'query', description: 'Next page cursor from nextBefore.', schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': { description: 'Finalized page with atomic token amounts and mint precisions.' },
+          '400': { description: 'Invalid address or signature.' },
+          '404': { description: 'Unsupported pool.' },
+          '503': { description: 'Incomplete history or unavailable spot configuration.' },
+        },
+      },
+    },
     '/api/indexer/v1/accounts/{wallet}/swaps': {
       get: {
         summary: 'Wallet Solswap route history',
-        parameters: [{ name: 'wallet', in: 'path', required: true, schema: { type: 'string' } }],
+        parameters: [
+          { name: 'wallet', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'marketKey', in: 'query', description: 'Use SS mint::XOR mint for finalized DLMM history.', schema: { type: 'string' } },
+          { name: 'before', in: 'query', description: 'Finalized SS/XOR cursor only.', schema: { type: 'string' } },
+        ],
         responses: { '200': { description: 'Wallet swaps' } },
       },
     },

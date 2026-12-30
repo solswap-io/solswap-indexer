@@ -46,6 +46,16 @@ production host.
   2026-12-24 evidence remains blocked by
   `production-mainnet-identity-config-mismatch` until those checks pass.
 - Confirm the read-only wallet API posture and Solana RPC backoff settings.
+- Run `node scripts/check-testnet-addresses.cjs ../release-programs ../web-release`
+  to verify the snapshot of known testnet addresses.
+- Before a spot release, run
+  `npm run smoke:spot -- ../release-programs/tmp/mainnet-deploy/program-ids.json`
+  with the reviewed applied mainnet artifact. Record the origin, slot, time and
+  artifact hash. Check all seven launch mints, live guardian, explicit perps,
+  options and primitives disables, DLMM activation, SS/XOR pool funding and the
+  four finalized history routes. Require verified deposits, swaps, fee and reward
+  claims and exits on the selected deployment before declaring readiness.
+  Keep the SI deployment audit as a separate release gate.
 - Run `SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production`
   against the deployed service and confirm health, service-info, OpenAPI, and
   required wallet routes pass before declaring the release production-ready.

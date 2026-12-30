@@ -1,5 +1,6 @@
 import { clusterApiUrl, PublicKey } from '@solana/web3.js'
 import { isIP } from 'node:net'
+import { nonProductionHost, unusableMainnetKey } from './mainnetPolicy'
 
 export type Config = {
   host: string
@@ -17,6 +18,8 @@ export type Config = {
   launchpadProgramId: PublicKey | null
   /** Every Solswap market is quoted in XOR. */
   xorMint: PublicKey | null
+  /** Enables finalized DLMM SS/XOR history with both quote and program configured. */
+  ssMint?: PublicKey | null
   /** USD per XOR. Null leaves every USD value empty. */
   quoteUsdRate: number | null
   accountScanLimit: number
@@ -190,11 +193,16 @@ function envFloat(key: string, options: { min?: number; max?: number } = {}): nu
 function envPubkey(key: string): PublicKey | null {
   const raw = envString(key)
   if (!raw) return null
+  let address: PublicKey
   try {
-    return new PublicKey(raw)
+    address = new PublicKey(raw)
   } catch {
     throw new Error(`${key} must be a valid Solana public key.`)
   }
+  if (address.toBase58() !== raw || unusableMainnetKey(address)) {
+    throw new Error(`${key} must not be a default or known testnet address.`)
+  }
+  return address
 }
 
 function rpcEndpointFromEnv(): string {
@@ -218,19 +226,10 @@ function rpcEndpointFromEnv(): string {
   if (url.hash) {
     throw new Error('SOLANA_RPC_ENDPOINT must not contain a URL fragment.')
   }
-  if (['api.testnet.solana.com', 'api.devnet.solana.com'].includes(url.hostname.toLowerCase())) {
+  if (nonProductionHost(url)) {
     throw new Error('SOLANA_RPC_ENDPOINT must target Solana mainnet for the si.soramitsu.io service identity.')
   }
   return value
-}
-
-function xorMintFromEnv(): PublicKey | null {
-  const xorMint = envPubkey('XOR_MINT')
-  // An environment written for an older release would otherwise lose its prices without a word.
-  if (!xorMint && envString('SS_MINT')) {
-    throw new Error('XOR_MINT must be set: Solswap markets are quoted in XOR, and SS_MINT is no longer read.')
-  }
-  return xorMint
 }
 
 function quoteUsdRateFromEnv(): number | null {
@@ -243,7 +242,7 @@ function quoteUsdRateFromEnv(): number | null {
 }
 
 export function loadConfig(): Config {
-  return {
+  const config = {
     host: envString('HOST') ?? '0.0.0.0',
     port: envInt('PORT', 8788, { min: 1, max: 65_535 }),
     rpcEndpoint: rpcEndpointFromEnv(),
@@ -257,7 +256,8 @@ export function loadConfig(): Config {
     primitivesProgramId: envPubkey('PRIMITIVES_PROGRAM_ID'),
     coverProgramId: envPubkey('COVER_PROGRAM_ID'),
     launchpadProgramId: envPubkey('LAUNCHPAD_PROGRAM_ID'),
-    xorMint: xorMintFromEnv(),
+    xorMint: envPubkey('XOR_MINT'),
+    ssMint: envPubkey('SS_MINT'),
     quoteUsdRate: quoteUsdRateFromEnv(),
     // One getSignaturesForAddress call returns at most 1000 signatures.
     accountScanLimit: envInt('ACCOUNT_SCAN_LIMIT', 150, { min: 1, max: 1000 }),
@@ -277,4 +277,14 @@ export function loadConfig(): Config {
     rpcRetryAttempts: envInt('RPC_RETRY_ATTEMPTS', 3, { min: 1 }),
     rpcRetryBaseDelayMs: envInt('RPC_RETRY_BASE_DELAY_MS', 250, { min: 0 }),
   }
+  if (config.ssMint && !config.xorMint) throw new Error('XOR_MINT must be set for SS/XOR.')
+  if (config.ssMint && !config.dlmmProgramId) throw new Error('DLMM_PROGRAM_ID must be set for SS/XOR.')
+  const seen = new Set<string>()
+  for (const value of Object.values(config)) {
+    if (!(value instanceof PublicKey)) continue
+    const id = value.toBase58()
+    if (seen.has(id)) throw new Error('Solswap program IDs and mints must be distinct.')
+    seen.add(id)
+  }
+  return config
 }

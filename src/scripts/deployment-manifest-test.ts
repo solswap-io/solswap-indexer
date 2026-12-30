@@ -42,6 +42,7 @@ const operatorSettings = [
   'COVER_PROGRAM_ID',
   'LAUNCHPAD_PROGRAM_ID',
   'XOR_MINT',
+  'SS_MINT',
   'QUOTE_USD_RATE',
   'ACCOUNT_SCAN_LIMIT',
   'MARKET_SCAN_LIMIT',

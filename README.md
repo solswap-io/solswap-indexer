@@ -106,7 +106,11 @@ Environment variables:
   `PRIMITIVES_PROGRAM_ID`, `COVER_PROGRAM_ID`, `LAUNCHPAD_PROGRAM_ID` (optional;
   each enables one portfolio section, which otherwise reports `unconfigured`)
 - `XOR_MINT` (optional; the quote mint of every market, needed for entry prices and
-  P/L). It replaces `SS_MINT`: startup fails when only `SS_MINT` is set
+  P/L)
+- `SS_MINT` enables finalized SS/XOR history. It requires `DLMM_PROGRAM_ID`,
+  `XOR_MINT` and a matching mainnet pool. The service reads decimal precision
+  from each mint. See [production cutover](docs/production-cutover.md) for the
+  market and wallet routes.
 - `QUOTE_USD_RATE` (optional; a fixed USD price of one XOR. USD values are `null`
   without it. Startup fails for `1`, the placeholder of the Solswap deploy script)
 - `ACCOUNT_SCAN_LIMIT` (default: `150`; maximum: `1000`)

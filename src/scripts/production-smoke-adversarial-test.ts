@@ -3,8 +3,11 @@ import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
+import { PublicKey } from '@solana/web3.js'
 import { SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
 import { runProductionSmoke } from './production-smoke'
+import { runSpotSmoke, spotRelease } from './spot-release'
+import { spotArtifact } from './spot-fixture'
 
 type Route = {
   status?: number
@@ -24,6 +27,11 @@ const openApiPaths = () => ({
   '/api/indexer/v1/accounts/{wallet}/txs': {},
   '/api/indexer/v1/tokens/{mint}/metadata': {},
   '/api/indexer/v1/tokens/metadata': {},
+  '/api/indexer/v1/accounts/{wallet}/swaps': {},
+  '/api/indexer/v1/accounts/{wallet}/spot-positions': {},
+  '/api/indexer/v1/accounts/{wallet}/pending-intents': {},
+  '/api/indexer/v1/markets/{marketAddress}/candles': {},
+  '/api/indexer/v1/markets/{marketAddress}/overview': {},
   '/api/indexer/v1/accounts/{wallet}/portfolio': {},
   '/api/indexer/v1/accounts/{wallet}/primitives': {},
   '/api/indexer/v1/accounts/{wallet}/primitives/history': {},
@@ -156,7 +164,92 @@ const assertSmokeRejectsBeforeFetch = async (baseUrl: string, expected: RegExp) 
   }
 }
 
+async function testSpotRelease() {
+  const applied = spotArtifact()
+  const ids = applied.releaseProgramIds
+  const xor = applied.releaseDefaults.xorMint
+  assert.throws(() => spotRelease({ ...applied, mainnetLaunch: undefined }), /mainnetLaunch/)
+  assert.throws(() => spotRelease({ ...applied, testnetLaunch: {} }), /applied mainnet release/)
+  assert.throws(() => spotRelease({ ...applied, mainnetLaunch: { cluster: 'testnet' } }), /applied mainnet release/)
+  for (const indexerHttpEndpoint of [
+    'https://test.solswap.io', 'https://TEST.SOLSWAP.IO:443', 'https://%74est.solswap.io',
+    'https://test.solswap.io.', 'https://indexer.test.solswap.io', 'https://preview.chatgpt.site',
+    undefined, 'https://si.soramitsu.io', 'https://solswap-indexer.sora', 'https://solswap-indexer.sora.mon.taira.sora.net',
+    'https://taira.sora.org', 'https://si.soramitsu.io./', 'https://CHANGE_ME_SORACLOUD_ROUTE_HOST',
+    'http://fixture.invalid', 'https://fixture.invalid/sorafs/', 'https://fixture.invalid?key=secret',
+    'https://token@fixture.invalid', 'https://127.0.0.1', 'https://testnet.invalid',
+  ]) {
+    assert.throws(() => spotRelease({ ...applied, releaseDefaults: { ...applied.releaseDefaults, indexerHttpEndpoint } }),
+      /reviewed mainnet indexer HTTPS origin/)
+  }
+  assert.throws(() => spotRelease({ ...applied, programs: {} }), /address for batch/)
+  for (const other of [ids.dlmm, 'rUYCMj17t7qdEpbviKCyHen7i2MBiqGTAzocF7Tgq1J', PublicKey.default.toBase58()]) {
+    assert.throws(() => spotRelease({
+      ...applied, releaseDefaults: { ...applied.releaseDefaults, xorMint: other },
+      mainnetLaunch: { ...applied.mainnetLaunch, mints: { xor: other } },
+    }), /address for xor/)
+  }
+  for (const rpcEndpoint of ['https://test.solswap.io', 'https://api.testnet.solana.com/',
+    'https://solana-testnet-rpc.publicnode.com', 'https://rpc.invalid/devnet', 'https://rpc.invalid/#token',
+    'https://rpc.invalid/?a=1', 'https://rpc.invalid/?']) {
+    assert.throws(() => spotRelease({ ...applied, cluster: rpcEndpoint, releaseDefaults: { ...applied.releaseDefaults, rpcEndpoint } }),
+      /mainnet public RPC/)
+  }
+  assert.throws(() => spotRelease({ ...applied, cluster: 'https://api.devnet.solana.com' }), /Inconsistent mainnet/)
+  const testId = '6tDpj46pPRtJz2ZmMcpqKCSf8JWs3f64rB2tz1qac87C'
+  assert.throws(() => spotRelease({ ...applied, payer: testId }), /address for payer/)
+  assert.throws(() => spotRelease({ ...applied, programs: { ...applied.programs, 'solswap-risk-engine': testId } }),
+    /address for riskEngine/)
+  assert.throws(() => spotRelease({ ...applied, releaseProgramIds: { ...ids, sccpVerifier: ids.riskController } }),
+    /address for sccpVerifier/)
+  assert.throws(() => spotRelease({ ...applied, releaseDefaults: { ...applied.releaseDefaults, ssMint: xor } }), /address for ss/)
+  assert.throws(() => spotRelease({ ...applied,
+    mainnetLaunch: { ...applied.mainnetLaunch, mints: { ...applied.mainnetLaunch.mints, usdc: testId } } }), /address for usdc/)
+  assert.throws(() => spotRelease({ ...applied, programs: { ...applied.programs, 'solswap-registry': ids.dlmm } }),
+    /address for registry/)
+  for (const name of Object.keys(applied.mainnetLaunch.mints)) {
+    const mints: Record<string, string> = { ...applied.mainnetLaunch.mints }
+    delete mints[name]
+    assert.throws(() => spotRelease({ ...applied, mainnetLaunch: { ...applied.mainnetLaunch, mints } }),
+      new RegExp('address for ' + name))
+  }
+  for (const name of ['usdc', 'usdt']) {
+    const mints = { ...applied.mainnetLaunch.mints, [name]: new PublicKey(88).toBase58() }
+    assert.throws(() => spotRelease({ ...applied, mainnetLaunch: { ...applied.mainnetLaunch, mints } }), /pinned mint/)
+  }
+  const capabilities = {
+    enabledRoutes: ['batch', 'dlmm', 'rfq', 'stableswap'],
+    routePrograms: { batch: ids.batchAuction, dlmm: ids.dlmm, rfq: ids.rfq, stableswap: ids.stableswap },
+    modulePrograms: Object.fromEntries(['farms', 'cover', 'launchpad', 'perps', 'options', 'primitives']
+      .map(name => [name, ids[name]])),
+    quoteMint: xor,
+    spotMarket: { pool: spotRelease(applied).pool, baseMint: applied.releaseDefaults.ssMint, quoteMint: xor, commitment: 'finalized' },
+  }
+  const compare = (override: object, health: object = {}) => runSpotSmoke(applied, async (url, options) => {
+    assert.equal(url.href, 'https://fixture.invalid/api/indexer/v1/health')
+    assert.equal(options?.redirect, 'manual')
+    return Response.json({
+      ...validRoutes()['/api/indexer/v1/health'].body as object, ...health,
+      capabilities: { ...capabilities, ...override },
+    })
+  })
+  assert.equal((await compare({})).latestSlot, 123)
+  await assert.rejects(compare({}, { serviceId: 'solswap-indexer-testnet' }), /mainnet health and genesis/)
+  await assert.rejects(compare({ enabledRoutes: [...capabilities.enabledRoutes, 'options'] }), /enabled spot routes/)
+  await assert.rejects(compare({ routePrograms: { ...capabilities.routePrograms, perps: ids.perps } }), /count of routePrograms/)
+  await assert.rejects(compare({}, { genesisHash: 'wrong' }), /mainnet health and genesis/)
+  await assert.rejects(compare({}, { syncedAt: 1 }), /fresh mainnet health/)
+  await assert.rejects(compare({ enabledRoutes: [] }), /enabled spot routes/)
+  await assert.rejects(compare({ quoteMint: ids.farms }), /mismatch in quoteMint/)
+  await assert.rejects(compare({ spotMarket: undefined }), /spotMarket/)
+  await assert.rejects(compare({ spotMarket: { ...capabilities.spotMarket, pool: testId } }), /SS\/XOR/)
+  await assert.rejects(compare({ spotMarket: { ...capabilities.spotMarket, commitment: 'confirmed' } }), /SS\/XOR/)
+  await assert.rejects(compare({ routePrograms: { ...capabilities.routePrograms, batch: ids.rfq } }), /routePrograms.batch/)
+  await assert.rejects(compare({ modulePrograms: { ...capabilities.modulePrograms, farms: null } }), /modulePrograms.farms/)
+}
+
 const main = async () => {
+  await testSpotRelease()
   await withServer(validRoutes(), async (baseUrl) => {
     await runProductionSmoke(baseUrl)
   })
@@ -331,6 +424,19 @@ const main = async () => {
   const missingCapabilities = validRoutes()
   delete (missingCapabilities['/api/indexer/v1/health'].body as Record<string, unknown>).capabilities
   await assertSmokeRejects(missingCapabilities, /health capabilities must be an object; received <missing>/)
+
+  const malformedCapabilities = validRoutes()
+  Object.assign(malformedCapabilities['/api/indexer/v1/health'].body as object, { capabilities: [] })
+  await assertSmokeRejects(malformedCapabilities, /health capabilities must be an object/)
+  const leakedProvider = validRoutes()
+  Object.assign(leakedProvider['/api/indexer/v1/health'].body as object, { rpcEndpoint: 'must-not-leak' })
+  const rejection = await captureSmokeFailure(leakedProvider)
+  assert.match(rejection, /must not expose/)
+  assert.doesNotMatch(rejection, /must-not-leak/)
+  const missingSpot = validRoutes()
+  delete (missingSpot['/api/indexer/v1/openapi.json'].body as { paths: Record<string, unknown> })
+    .paths['/api/indexer/v1/accounts/{wallet}/swaps']
+  await assertSmokeRejects(missingSpot, /OpenAPI is missing .*swaps/)
 
   const missingWebAppRoute = validRoutes()
   delete (missingWebAppRoute['/api/indexer/v1/openapi.json'].body as { paths: Record<string, unknown> })

@@ -35,6 +35,7 @@ export function testnetConfig(ids: Record<string, unknown>, mints: Record<string
     coverProgramId: program('cover'),
     launchpadProgramId: program('launchpad'),
     xorMint: address(mints.xor, 'XOR'),
+    ssMint: null,
     quoteUsdRate: null,
   }
 }

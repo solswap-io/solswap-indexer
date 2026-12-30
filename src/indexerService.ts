@@ -22,8 +22,12 @@ import {
 } from './batchAuction'
 import { q64ToNumber, readU8 } from './bytes'
 import type { Config } from './config'
+import { marketSnapshot, mintDecimals, spotMarket } from './spotMarket'
+import { spotHistory } from './spotHistory'
 import type {
   CandleInterval,
+  FinalizedLiquidity,
+  FinalizedSwaps,
   IndexerCapabilities,
   IndexerModule,
   MarketCandle,
@@ -151,6 +155,7 @@ const INTERVAL_SECONDS: Record<CandleInterval, number> = {
 }
 
 const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+const UPGRADEABLE_LOADER = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
 const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
 const CLUSTER_HEALTH_CACHE_TTL_MS = 5_000
 
@@ -164,6 +169,7 @@ export class IndexerService {
   private readonly inFlight = new Map<string, Promise<unknown>>()
   private readonly routePrograms: RouteConfig
   private readonly quoteMint: string | null
+  private readonly spot: ReturnType<typeof spotMarket>
 
   constructor(private readonly config: Config, readonly network: keyof typeof networks = 'mainnet') {
     if (network === 'testnet' && (config.host !== TESTNET_HOST || config.port !== TESTNET_PORT || config.rpcEndpoint !== TESTNET_RPC)) {
@@ -177,6 +183,7 @@ export class IndexerService {
       stableswap: config.stableswapProgramId?.toBase58() ?? null,
     }
     this.quoteMint = config.xorMint?.toBase58() ?? null
+    this.spot = network === 'mainnet' ? spotMarket(config) : null
   }
 
   async getClusterHealth(): Promise<{
@@ -201,6 +208,46 @@ export class IndexerService {
         syncedAt: Math.floor(Date.now() / 1000),
       }
     }, Math.min(this.config.cacheTtlMs, CLUSTER_HEALTH_CACHE_TTL_MS))
+  }
+
+  // Validate the reviewed address roles on the selected chain before binding
+  // the mainnet listener. Executable status alone also admits unrelated builtins.
+  async verifyMainnetDeployment(): Promise<void> {
+    if (this.network !== 'mainnet') throw new Error('expected_mainnet')
+    const { latestSlot } = await this.getClusterHealth()
+    const { routePrograms, modulePrograms, quoteMint } = this.getCapabilities()
+    const programs = Object.values({ ...routePrograms, ...modulePrograms }).filter((id) => id !== null)
+    const addresses = quoteMint ? [...programs, quoteMint] : programs
+    if (!addresses.length) return // Wallet-only deployment before program activation.
+    const { context, value } = await this.withRpcRetry(
+      () => this.connection.getMultipleAccountsInfoAndContext(addresses.map(id => new PublicKey(id)), {
+        commitment: 'confirmed', minContextSlot: latestSlot,
+      }),
+      'getMultipleAccounts',
+    )
+    if (!Number.isSafeInteger(context.slot) || context.slot < latestSlot || value.length !== addresses.length) {
+      throw new Error('incomplete_mainnet_deployment_response')
+    }
+    for (const [index, address] of addresses.entries()) {
+      const account = value[index]
+      if (address === quoteMint) {
+        mintDecimals(account, 'xor')
+      } else if (!account?.executable || !account.owner.equals(UPGRADEABLE_LOADER) ||
+                 account.data.length !== 36 || account.data.readUInt32LE(0) !== 2 ||
+                 !PublicKey.findProgramAddressSync([new PublicKey(address).toBuffer()], UPGRADEABLE_LOADER)[0]
+                   .equals(new PublicKey(account.data.subarray(4)))) {
+        throw new Error('invalid_mainnet_program')
+      }
+    }
+    if (this.spot) {
+      const spot = this.spot
+      const snapshot = await this.withRpcRetry(
+        () => this.connection.getMultipleAccountsInfoAndContext(spot.accounts, 'finalized'), 'getMultipleAccounts',
+      )
+      if (!Number.isSafeInteger(snapshot.context.slot) || snapshot.context.slot <= 0 ||
+          snapshot.value.length !== spot.accounts.length) throw new Error('incomplete_mainnet_deployment_response')
+      marketSnapshot(spot, snapshot.value)
+    }
   }
 
   async getWalletBalances(walletAddress: string): Promise<WalletBalancesResponse> {
@@ -689,6 +736,9 @@ export class IndexerService {
       },
       features: { primitiveHistory: this.config.primitivesProgramId !== null },
       quoteMint: this.quoteMint,
+      ...(this.spot ? { spotMarket: {
+        pool: this.spot.address, baseMint: this.spot.baseMint, quoteMint: this.spot.quoteMint, commitment: 'finalized' as const,
+      } } : {}),
       limits: {
         accountScanLimit: this.config.accountScanLimit,
         marketScanLimit: this.config.marketScanLimit,
@@ -699,6 +749,42 @@ export class IndexerService {
       },
       runtime: { cacheEntries: this.cache.size, inFlightRequests: this.inFlight.size },
     }
+  }
+
+  async getSpotHistory(kind: 'liquidity' | 'swaps', wallet: string | null, before: string | null):
+      Promise<FinalizedLiquidity | FinalizedSwaps> {
+    const spot = this.spot
+    if (!spot) throw new Error('spot_unavailable')
+    await this.getClusterHealth()
+    const limit = Math.min(kind === 'swaps' && wallet ? this.config.accountScanLimit : this.config.marketScanLimit, 16)
+    // Pool pages can be shared across LPs. Never cache a wallet-filtered result under a pool key.
+    const key = ['finalized', kind, kind === 'swaps' ? wallet : null, before].join(':')
+    const page = await this.memoize(key, () => spotHistory({
+      signatures: (address, limit, cursor) => this.withRpcRetry(
+        () => this.connection.getSignaturesForAddress(address, { limit, before: cursor ?? undefined }, 'finalized'),
+        'getSignaturesForAddress',
+      ),
+      parsed: signatures => this.loadParsedTransactions(signatures, 'finalized'),
+      snapshot: (addresses, minContextSlot) => this.withRpcRetry(
+        () => this.connection.getMultipleAccountsInfoAndContext(addresses, { commitment: 'finalized', minContextSlot }),
+        'getMultipleAccounts',
+      ),
+    }, spot, kind, wallet, limit, before), Math.min(this.config.cacheTtlMs, 2_000))
+    if (page.kind === 'liquidity') {
+      const { kind: _, ...details } = page
+      const events = wallet ? page.events.filter(e => e.wallet === wallet) : page.events
+      const positions = wallet ? page.positions.filter(p => p.wallet === wallet) : page.positions
+      return { ...details, wallet, events, positions, total: events.length }
+    }
+    const { kind: _, trades, ...details } = page
+    const swaps = trades.map(({ tx, wallet: trader, position, payMint, receiveMint, paid, received, multiple, sell }) => {
+      const row = this.swapRecord(tx, 'dlmm',
+        tokenLeg(payMint, paid, sell ? page.baseDecimals : page.quoteDecimals),
+        tokenLeg(receiveMint, received, sell ? page.quoteDecimals : page.baseDecimals))
+      return { ...row, id: multiple ? row.id + ':' + position : row.id, marketAddress: spot.address,
+        wallet: trader, instruction: position, payRaw: paid.toString(), receiveRaw: received.toString() }
+    })
+    return { ...details, wallet, swaps, total: swaps.length }
   }
 
   async getWalletSwaps(walletAddress: string, marketKey?: string | null): Promise<WalletSwapsResponse> {
@@ -1205,7 +1291,9 @@ export class IndexerService {
   }
 
   private swapRecord(
-    tx: ParsedTransactionWithMeta,
+    tx: Pick<ParsedTransactionWithMeta, 'slot' | 'blockTime'> & {
+      transaction: { signatures: string[] }; meta?: { err: unknown } | null
+    },
     route: SpotRoute,
     pay: TokenLeg | null,
     receive: TokenLeg | null,
@@ -1463,11 +1551,11 @@ export class IndexerService {
     return new Promise((resolve) => setTimeout(resolve, ms))
   }
 
-  private async loadParsedTransactions(signatures: string[]): Promise<ParsedTransactionWithMeta[]> {
+  private async loadParsedTransactions(signatures: string[], commitment: 'confirmed' | 'finalized' = 'confirmed'): Promise<ParsedTransactionWithMeta[]> {
     const batches = Array.from({ length: Math.ceil(signatures.length / this.config.rpcBatchSize) }, (_, index) =>
       signatures.slice(index * this.config.rpcBatchSize, (index + 1) * this.config.rpcBatchSize))
     const parsed = await this.mapBounded(batches, (batch) => this.withRpcRetry(
-      () => this.connection.getParsedTransactions(batch, { commitment: 'confirmed' }),
+      () => this.connection.getParsedTransactions(batch, { commitment }),
       'getParsedTransactions',
     ))
     return parsed.flat().filter((entry): entry is ParsedTransactionWithMeta => !!entry)

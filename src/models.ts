@@ -124,6 +124,71 @@ export type WalletSwapsResponse = {
   swaps: WalletSwapRecord[]
 }
 
+export type FinalizedSpotPage = {
+  marketAddress: string
+  marketKey: string
+  baseMint: string
+  quoteMint: string
+  baseDecimals: number
+  quoteDecimals: number
+  wallet: string | null
+  slot: number
+  syncedAt: number
+  commitment: 'finalized'
+  scanned: number
+  total: number
+  before: string | null
+  nextBefore: string | null
+  hasMore: boolean
+}
+
+export type FinalizedSwaps = FinalizedSpotPage & {
+  swaps: (WalletSwapRecord & {
+    wallet: string
+    marketAddress: string
+    instruction: string
+    payRaw: string
+    receiveRaw: string
+  })[]
+}
+
+export type LiquidityEvent = {
+  id: string
+  signature: string
+  slot: number
+  timestamp: number
+  wallet: string
+  position: string | null
+  action: 'open' | 'add' | 'remove' | 'close' | 'claimFees' | 'claimRewards' | 'fundRewards'
+  baseRaw: string
+  quoteRaw: string
+  sharesRaw: string | null
+  lowerBinId: number | null
+  upperBinId: number | null
+}
+
+export type FinalizedLiquidity = FinalizedSpotPage & {
+  events: LiquidityEvent[]
+  positions: {
+    wallet: string
+    position: string
+    lowerBinId: number
+    upperBinId: number
+    sharesRaw: string
+    depositedBaseRaw: string
+    depositedQuoteRaw: string
+    feeBaseRaw: string
+    feeQuoteRaw: string
+    rewardSsRaw: string
+  }[]
+  pool: {
+    reserveBaseRaw: string
+    reserveQuoteRaw: string
+    binValueQuoteRaw: string
+    activeBinId: number
+  }
+}
+
 export type SpotPositionsResponse = {
   wallet: string
   total: number
@@ -264,6 +329,7 @@ export type IndexerCapabilities = {
   routePrograms: Record<SpotRoute, string | null>
   modulePrograms: Record<IndexerModule, string | null>
   features: { primitiveHistory: boolean }
+  spotMarket?: { pool: string; baseMint: string; quoteMint: string; commitment: 'finalized' }
   quoteMint: string | null
   limits: {
     accountScanLimit: number

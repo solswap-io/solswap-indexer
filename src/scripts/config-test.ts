@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
+import { PublicKey } from '@solana/web3.js'
 
 import { loadConfig } from '../config'
+import testnetAddresses from '../testnetAddresses.json'
 
 const controlledKeys = [
   'HOST',
@@ -69,18 +71,20 @@ assert.equal(defaults.batchAuctionProgramId, null)
 assert.equal(defaults.quoteUsdRate, null, 'Without a rate there must be no USD values')
 assert.deepEqual([defaults.rpcBatchSize, defaults.rpcBatchConcurrency, defaults.cacheMaxEntries], [50, 2, 512])
 
-const validKey = '11111111111111111111111111111111'
+const validKey = new PublicKey(1).toBase58()
+const primitivesKey = new PublicKey(4).toBase58()
+const quoteMint = new PublicKey(5).toBase58()
 const valid = withCleanConfigEnv(
   {
     HOST: ' 127.0.0.1 ',
     PORT: '18888',
     SOLANA_RPC_ENDPOINT: 'https://mainnet-rpc.example.org/rpc?project=public-id',
     BATCH_AUCTION_PROGRAM_ID: validKey,
-    DLMM_PROGRAM_ID: validKey,
-    RFQ_PROGRAM_ID: validKey,
-    PRIMITIVES_PROGRAM_ID: validKey,
-    XOR_MINT: validKey,
-    SS_MINT: validKey,
+    DLMM_PROGRAM_ID: new PublicKey(2).toBase58(),
+    RFQ_PROGRAM_ID: new PublicKey(3).toBase58(),
+    PRIMITIVES_PROGRAM_ID: primitivesKey,
+    XOR_MINT: quoteMint,
+    SS_MINT: new PublicKey(6).toBase58(),
     QUOTE_USD_RATE: '1.25',
     ACCOUNT_SCAN_LIMIT: '200',
     MARKET_SCAN_LIMIT: '300',
@@ -102,8 +106,8 @@ assert.equal(valid.port, 18888)
 assert.equal(valid.quoteUsdRate, 1.25)
 assert.equal(valid.cacheTtlMs, 0)
 assert.equal(valid.batchAuctionProgramId?.toBase58(), validKey)
-assert.equal(valid.primitivesProgramId?.toBase58(), validKey)
-assert.equal(valid.xorMint?.toBase58(), validKey)
+assert.equal(valid.primitivesProgramId?.toBase58(), primitivesKey)
+assert.equal(valid.xorMint?.toBase58(), quoteMint)
 assert.equal(valid.perpsProgramId, null)
 assert.deepEqual(valid.trustedProxyCidrs, ['10.0.0.0/8', '2001:db8::/32'])
 assert.equal(valid.httpBodyLimitBytes, 32768)
@@ -158,9 +162,26 @@ expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.1.2.3\/8' }, /contains CIDR host 
 expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.0.0.0\/8,10.0.0.0\/8' }, /contains duplicate entry/)
 expectConfigFailure({ TRUSTED_PROXY_CIDRS: '10.0.0.0\/8,10.1.0.0\/16' }, /contains overlapping entries/)
 
-for (const key of controlledKeys.filter((name) => name.endsWith('_PROGRAM_ID') || name === 'XOR_MINT')) {
+for (const key of controlledKeys.filter((name) => name.endsWith('_PROGRAM_ID') || name.endsWith('_MINT'))) {
   expectConfigFailure({ [key]: 'not-a-public-key' }, new RegExp(`${key} must be a valid Solana public key`))
+  expectConfigFailure({ [key]: PublicKey.default.toBase58() }, /default or known testnet/)
+  for (const address of testnetAddresses) {
+    expectConfigFailure({ [key]: address }, /default or known testnet/)
+  }
 }
+assert.ok(testnetAddresses.includes('rUYCMj17t7qdEpbviKCyHen7i2MBiqGTAzocF7Tgq1J'))
+assert.ok(testnetAddresses.includes('F8fHvHoHk43gV1wz6AscpqMQV6sgHVcn7TpfwrJ4rFuh'))
+expectConfigFailure({ SS_MINT: validKey, XOR_MINT: quoteMint }, /DLMM_PROGRAM_ID must be set/)
+expectConfigFailure({ DLMM_PROGRAM_ID: validKey, SS_MINT: quoteMint, XOR_MINT: quoteMint }, /distinct/)
+expectConfigFailure({ DLMM_PROGRAM_ID: validKey, XOR_MINT: validKey }, /distinct/)
+expectConfigFailure({ FARMS_PROGRAM_ID: validKey, RFQ_PROGRAM_ID: validKey }, /distinct/)
+for (const host of [
+  'API.TESTNET.SOLANA.COM.', 'api.devnet.solana.com', 'solana-testnet-rpc.publicnode.com',
+  'test.solswap.io', 'TEST.SOLSWAP.IO.:443', '%74est.solswap.io', 'rpc.test.solswap.io', 'solswap-indexer.sora',
+  'si.soramitsu.io', 'solswap-indexer.sora.mon.taira.sora.net', 'other.taira.sora.org',
+]) expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'https://' + host + '/rpc' }, /must target Solana mainnet/)
+assert.ok(testnetAddresses.includes('6tDpj46pPRtJz2ZmMcpqKCSf8JWs3f64rB2tz1qac87C'))
+assert.ok(testnetAddresses.includes('6dFZf4qLcfQyL4vYQX8HfdvxSq3A3zxkfbYSQ1idMCyY'))
 
 expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'not a URL' }, /must be a valid http or https URL/)
 expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'ftp://rpc.example.org' }, /must be a valid http or https URL/)

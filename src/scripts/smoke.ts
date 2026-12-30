@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
+import { PublicKey } from '@solana/web3.js'
 
 import { decodeEpochState } from '../batchAuction'
 import { buildApp, safeErrorLogContext, startupLogContext } from '../index'
 import type { Config } from '../config'
 import { IndexerService } from '../indexerService'
 import { BoundedRateLimiter } from '../rateLimit'
-import { SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
+import { SOLANA_MAINNET_GENESIS_HASH, SOLANA_TESTNET_GENESIS_HASH } from '../solanaIdentity'
 
 const VALID_WALLET = '11111111111111111111111111111111'
 const VALID_MINT = 'So11111111111111111111111111111111111111112'
@@ -585,6 +586,85 @@ async function testClusterIdentityAndCoalescing() {
   await assert.rejects(() => invalidSlot.getClusterHealth(), /invalid_solana_latest_slot/)
 }
 
+async function testDeploymentPreflight() {
+  const loader = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
+  const token = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+  const dlmm = new PublicKey(7)
+  const xor = new PublicKey(8)
+  const program = { executable: true, owner: loader, data: Buffer.alloc(36) }
+  program.data.writeUInt32LE(2)
+  PublicKey.findProgramAddressSync([dlmm.toBuffer()], loader)[0].toBuffer().copy(program.data, 4)
+  const mint = { executable: false, owner: token, data: Buffer.alloc(82) }
+  mint.data[45] = 1
+  const verify = async (accounts: unknown[], slot = 42) => {
+    const service = new IndexerService(testConfig({ dlmmProgramId: dlmm, xorMint: xor }))
+    Object.assign(service, { connection: {
+      getGenesisHash: async () => SOLANA_MAINNET_GENESIS_HASH,
+      getSlot: async () => 42,
+      getMultipleAccountsInfoAndContext: async (ids: PublicKey[], options: unknown) => {
+        assert.deepEqual(ids.map(id => id.toBase58()), [dlmm.toBase58(), xor.toBase58()])
+        assert.deepEqual(options, { commitment: 'confirmed', minContextSlot: 42 })
+        return { context: { slot }, value: accounts }
+      },
+    } })
+    await service.verifyMainnetDeployment()
+  }
+  await verify([program, mint])
+  await assert.rejects(verify([program, mint], 41), /incomplete_mainnet_deployment/)
+  await assert.rejects(verify([program]), /incomplete_mainnet_deployment/)
+  for (const invalid of [
+    null, { ...program, owner: token }, { ...program, executable: false },
+    { ...program, data: Buffer.alloc(35) }, { ...program, data: Buffer.alloc(36) },
+    { ...program, data: Buffer.from(program.data).fill(1, 4) },
+  ]) {
+    await assert.rejects(verify([invalid, mint]), /invalid_mainnet_program/)
+  }
+  for (const invalid of [
+    null, { ...mint, executable: true }, { ...mint, owner: loader },
+    { ...mint, data: Buffer.alloc(83) }, { ...mint, data: Buffer.alloc(82) },
+    { ...mint, data: Buffer.from(mint.data).fill(2, 0, 4) },
+    { ...mint, data: Buffer.from(mint.data).fill(2, 46, 50) },
+  ]) {
+    await assert.rejects(verify([program, invalid]), /invalid_mainnet_xor_mint/)
+  }
+}
+
+async function testClusterIsolation() {
+  const config = testConfig({ cacheTtlMs: 0 })
+  const service = new IndexerService(config)
+  let genesis = SOLANA_TESTNET_GENESIS_HASH
+  let walletReads = 0
+  Object.assign(service, { connection: {
+    getGenesisHash: async () => genesis,
+    getSlot: async () => 42,
+    getAccountInfo: async () => { walletReads++; return null },
+  } })
+  await assert.rejects(service.verifyMainnetDeployment(), /unexpected_solana_genesis_hash/)
+  genesis = SOLANA_MAINNET_GENESIS_HASH
+  await service.verifyMainnetDeployment()
+  const app = buildApp(config, service)
+  try {
+    const wallet = '/api/indexer/v1/accounts/' + VALID_WALLET
+    assert.equal((await app.inject(wallet + '/state')).statusCode, 200)
+    genesis = SOLANA_TESTNET_GENESIS_HASH
+    for (const url of [wallet + '/state', wallet + '/txs', wallet + '/portfolio',
+      '/api/indexer/v1/health?probe=true', '/api/indexer/v1/service-info', '/api/indexer/v1/markets/' + VALID_MINT + '/overview']) {
+      const response = await app.inject(url)
+      assert.equal(response.statusCode, 503, url)
+      assert.deepEqual(response.json(), { error: 'cluster_unavailable' })
+    }
+    const batch = await app.inject({ url: '/api/indexer/v1/tokens/metadata', method: 'POST', payload: { mints: [VALID_MINT] } })
+    assert.equal(batch.statusCode, 503)
+    assert.equal(walletReads, 1, 'RPC must receive no wallet lookups on a mismatched cluster')
+    assert.equal((await app.inject('/api/indexer/v1/metrics')).statusCode, 200)
+    genesis = SOLANA_MAINNET_GENESIS_HASH
+    assert.equal((await app.inject(wallet + '/state')).statusCode, 200)
+    assert.equal(walletReads, 2)
+  } finally {
+    await app.close()
+  }
+}
+
 async function testOccupiedPortFailsClosed() {
   const blocker = createServer()
   await new Promise<void>((resolve, reject) => {
@@ -614,6 +694,8 @@ async function main() {
   await testRateLimit()
   await testRpcRetry()
   await testClusterIdentityAndCoalescing()
+  await testDeploymentPreflight()
+  await testClusterIsolation()
   await testOccupiedPortFailsClosed()
   process.stdout.write('solswap-indexer smoke tests passed\n')
 }

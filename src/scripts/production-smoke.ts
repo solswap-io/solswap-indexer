@@ -332,6 +332,30 @@ function assertOpenApiPath(spec: OpenApiSpec, path: string) {
   }
 }
 
+export async function fetchSpotHealth(origin: string, fetchImpl: FetchLike = globalThis.fetch) {
+  try {
+    return await fetchJson(new URL(origin), '/api/indexer/v1/health', {
+      fetchImpl, timeoutMs: DEFAULT_TIMEOUT_MS, maxResponseBytes: DEFAULT_MAX_RESPONSE_BYTES,
+    }) as HealthInfo
+  } catch {
+    // Avoid echoing a provider response body or suggesting an SI routing change.
+    throw new Error('Unable to read bounded JSON health from the release indexer')
+  }
+}
+
+export async function fetchSpotPage(origin: string, path: string, marketKey?: string,
+                                    fetchImpl: FetchLike = globalThis.fetch) {
+  try {
+    const base = new URL(origin)
+    if (marketKey) base.searchParams.set('marketKey', marketKey)
+    return await fetchJson(base, path, {
+      fetchImpl, timeoutMs: DEFAULT_TIMEOUT_MS, maxResponseBytes: DEFAULT_MAX_RESPONSE_BYTES,
+    })
+  } catch {
+    throw new Error('Unable to read bounded finalized spot history from the release indexer')
+  }
+}
+
 export async function runProductionSmoke(
   baseUrlInput = process.env.SOLSWAP_INDEXER_BASE_URL || DEFAULT_BASE_URL,
   options: ProductionSmokeOptions = {},
@@ -387,7 +411,8 @@ export async function runProductionSmoke(
     )
   }
 
-  if (!health.capabilities || typeof health.capabilities !== 'object') {
+  if ('rpcEndpoint' in health) throw new Error('Public health must not expose the RPC provider URL')
+  if (!health.capabilities || typeof health.capabilities !== 'object' || Array.isArray(health.capabilities)) {
     throw new Error(`health capabilities must be an object; received ${formatValue(health.capabilities)}. ${SOLSWAP_HEALTH_DEPLOYMENT_HINT}`)
   }
 
@@ -418,6 +443,11 @@ export async function runProductionSmoke(
   assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/txs')
   assertOpenApiPath(spec, '/api/indexer/v1/tokens/{mint}/metadata')
   assertOpenApiPath(spec, '/api/indexer/v1/tokens/metadata')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/swaps')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/spot-positions')
+  assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/pending-intents')
+  assertOpenApiPath(spec, '/api/indexer/v1/markets/{marketAddress}/candles')
+  assertOpenApiPath(spec, '/api/indexer/v1/markets/{marketAddress}/overview')
   assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/portfolio')
   assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/primitives')
   assertOpenApiPath(spec, '/api/indexer/v1/accounts/{wallet}/primitives/history')

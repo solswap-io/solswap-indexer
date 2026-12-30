@@ -18,6 +18,9 @@ This service is the Solana/Solswap read-only indexer backing `https://si.soramit
   - `/api/indexer/v1/tokens/metadata`
 - Solswap analytics endpoints must stay publicly reachable:
   - `/api/indexer/v1/accounts/{wallet}/swaps`
+  - `/api/indexer/v1/accounts/{wallet}/liquidity`
+  - `/api/indexer/v1/markets/{marketAddress}/swaps`
+  - `/api/indexer/v1/markets/{marketAddress}/liquidity`
   - `/api/indexer/v1/accounts/{wallet}/spot-positions`
   - `/api/indexer/v1/accounts/{wallet}/pending-intents`
   - `/api/indexer/v1/markets/{marketAddress}/candles`
@@ -68,10 +71,10 @@ RPC_RETRY_BASE_DELAY_MS=250
 LOG_LEVEL=info
 ```
 
-Configure the Solswap program IDs and `XOR_MINT` once the programs are deployed on
-mainnet; `docs/production-cutover.md` lists them. Without them the wallet
-endpoints work, and the Solswap endpoints answer with empty, `unconfigured`
-results. The public mainnet RPC endpoint is rate-limited and only suits a first
+Configure the Solswap program IDs, `XOR_MINT` and `SS_MINT` once the mainnet
+programs and pool are deployed. See [production cutover](production-cutover.md).
+The wallet-only service omits `capabilities.spotMarket`. Dedicated SS/XOR
+market and liquidity routes then return HTTP 503. The public mainnet RPC endpoint is rate-limited and only suits a first
 smoke check.
 
 Treat the complete `SOLANA_RPC_ENDPOINT` as a secret-capable value. URL
