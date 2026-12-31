@@ -41,6 +41,7 @@ services:
       LOG_LEVEL: info
       # A name without a value takes it from the shell or from `--env-file`, and
       # stays unset when neither has it.
+      PUBLIC_BASE_URL:
       BATCH_AUCTION_PROGRAM_ID:
       DLMM_PROGRAM_ID:
       RFQ_PROGRAM_ID:
@@ -60,3 +61,11 @@ services:
       RPC_BATCH_CONCURRENCY:
       CACHE_TTL_MS:
       CACHE_MAX_ENTRIES:
+
+# A fixed address range keeps the gateway the same, which is the proxy that the service trusts.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.88.0/29
+          gateway: 172.31.88.1

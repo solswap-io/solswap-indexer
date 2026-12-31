@@ -7,7 +7,7 @@ import { buildApp, safeErrorLogContext, startupLogContext } from '../index'
 import type { Config } from '../config'
 import { IndexerService } from '../indexerService'
 import { BoundedRateLimiter } from '../rateLimit'
-import { SOLANA_MAINNET_GENESIS_HASH, SOLANA_TESTNET_GENESIS_HASH } from '../solanaIdentity'
+import { PRODUCTION_ORIGIN, SOLANA_MAINNET_GENESIS_HASH, SOLANA_TESTNET_GENESIS_HASH } from '../solanaIdentity'
 
 const VALID_WALLET = '11111111111111111111111111111111'
 const VALID_MINT = 'So11111111111111111111111111111111111111112'
@@ -32,6 +32,7 @@ function testConfig(overrides: Partial<Config> = {}): Config {
   return {
     host: '127.0.0.1',
     port: 0,
+    publicBaseUrl: PRODUCTION_ORIGIN,
     rpcEndpoint: 'http://127.0.0.1:8899/private/project-id?api-key=must-not-leak',
     batchAuctionProgramId: null,
     dlmmProgramId: null,
@@ -300,11 +301,17 @@ async function testWalletRoutes() {
   assert.equal(serviceInfo.json().serviceId, 'si.soramitsu.io')
   assert.equal(serviceInfo.json().ecosystem, 'solana')
   assert.equal(serviceInfo.json().chainId, 'solana:mainnet')
-  assert.equal(serviceInfo.json().publicBaseUrl, 'https://si.soramitsu.io')
+  assert.equal(serviceInfo.json().publicBaseUrl, 'https://indexer.solswap.io')
   assert.equal(serviceInfo.json().readOnly, true)
   assert.equal(serviceInfo.json().endpoints.openapi, '/api/indexer/v1/openapi.json')
 
   await app.close()
+
+  // Fearless Wallet compares this address with the one it called.
+  const si = buildApp(testConfig({ publicBaseUrl: 'https://si.soramitsu.io' }), fakeService())
+  const siInfo = await si.inject({ method: 'GET', url: '/api/indexer/v1/service-info' })
+  assert.deepEqual(siInfo.json(), { ...serviceInfo.json(), publicBaseUrl: 'https://si.soramitsu.io' })
+  await si.close()
 }
 
 // The routes that the Solswap web app reads, with the fields it cannot render without.

@@ -62,13 +62,13 @@ docker build -t solswap-indexer:release .
 docker run --rm -p 8788:8788 solswap-indexer:release
 ```
 
-The image defaults to the public read-only Solana mainnet RPC contract used by
-`https://si.soramitsu.io`.
+The image defaults to the public read-only Solana mainnet RPC. Production is
+`https://indexer.solswap.io`, which is not deployed yet.
 
 ## Production Smoke
 ```bash
 npm run smoke:production
-SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production
+SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production
 ```
 
 The smoke check verifies that the target host serves the Solswap API contract,
@@ -83,9 +83,9 @@ response bodies above 1 MiB. The bounded diagnostic overrides are
 `SOLSWAP_INDEXER_SMOKE_MAX_HEALTH_AGE_SEC` (hard maxima: 60 seconds, 5 MiB, and
 one hour).
 
-For the `https://si.soramitsu.io` production contract, see
-`docs/si-production.md`. For the ordered steps of a production release, see
-`docs/production-cutover.md`.
+For the production contract, see `docs/si-production.md`. For the server, its cost and the
+installation, see `docs/production-hosting.md`. For the ordered steps of a production
+release, see `docs/production-cutover.md`.
 
 ## Configuration
 
@@ -100,6 +100,8 @@ Environment variables:
 - `PORT` (default: `8788`)
 - `HOST` (default: `0.0.0.0`)
 - `SOLANA_RPC_ENDPOINT` (default: `https://api.mainnet-beta.solana.com`)
+- `PUBLIC_BASE_URL` (default: `https://indexer.solswap.io`; the address in service-info. The
+  only other accepted value is `https://si.soramitsu.io`, for the deployment of Fearless Wallet)
 - `BATCH_AUCTION_PROGRAM_ID`, `DLMM_PROGRAM_ID`, `RFQ_PROGRAM_ID`,
   `STABLESWAP_PROGRAM_ID` (optional; each enables one spot route)
 - `FARMS_PROGRAM_ID`, `PERPS_PROGRAM_ID`, `OPTIONS_PROGRAM_ID`,

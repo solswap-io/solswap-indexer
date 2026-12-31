@@ -1,0 +1,25 @@
+# Install as /etc/systemd/system/solswap-indexer.service. See docs/production-hosting.md.
+[Unit]
+Description=Solswap mainnet indexer (read-only)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/solswap-indexer
+Environment=COMPOSE_PROJECT_NAME=solswap-indexer
+Environment=COMPOSE_FILE=/opt/solswap-indexer/docker-compose.production.yml
+Environment=COMPOSE_ENV_FILES=/etc/solswap-indexer/production.env
+ExecStartPre=/usr/bin/docker compose config --quiet
+# Fails unless the container's own health check passes.
+ExecStart=/usr/bin/docker compose up --detach --wait --wait-timeout 120
+# Also runs after a failed start, so that a refused configuration does not loop. The
+# stopped container keeps its log.
+ExecStopPost=/usr/bin/docker compose stop
+TimeoutStartSec=300
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

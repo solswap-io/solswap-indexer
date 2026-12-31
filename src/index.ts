@@ -123,7 +123,8 @@ export function startupFailureLogContext(error: unknown) {
 export function buildApp(config: Config = loadConfig(), service: IndexerServiceApi = new IndexerService(config)) {
   const network = service instanceof IndexerService ? service.network : 'mainnet'
   const identity = networks[network]
-  const { serviceId, ecosystem, chainId, publicBaseUrl } = identity
+  const { serviceId, ecosystem, chainId } = identity
+  const publicBaseUrl = network === 'mainnet' ? config.publicBaseUrl : identity.publicBaseUrl
   const serviceIdentity = { serviceId, ecosystem, chainId, network }
   const openApiSpec = openApiFor(identity)
   const app = Fastify({

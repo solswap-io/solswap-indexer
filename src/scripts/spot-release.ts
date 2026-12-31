@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { fetchSpotHealth, fetchSpotPage } from './production-smoke'
-import { SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
+import { PRODUCTION_ORIGIN, SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
 import { PublicKey } from '@solana/web3.js'
 import { isIP } from 'node:net'
 import { nonProductionHost, unusableMainnetKey } from '../mainnetPolicy'
@@ -30,7 +30,7 @@ function publicEndpoint(endpoint: unknown, indexer: boolean) {
   if (url.protocol !== 'https:' || url.username || url.password || endpoint.includes('?') || endpoint.includes('#') ||
       !host.includes('.') || host.endsWith('.') || isIP(host) || host.endsWith('.local') ||
       nonProductionHost(url) || /(^|[./_-])(testnet|devnet)([./_-]|$)/i.test(url.pathname) ||
-      (indexer && endpoint !== url.origin && endpoint !== url.origin + '/')) throw invalid
+      (indexer && (url.origin !== PRODUCTION_ORIGIN || (endpoint !== url.origin && endpoint !== url.origin + '/')))) throw invalid
   return indexer ? url.origin : url.href
 }
 

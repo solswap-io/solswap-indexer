@@ -1,8 +1,8 @@
 import { PublicKey } from '@solana/web3.js'
 import testnetAddresses from './testnetAddresses.json'
 
-// SI has a mainnet *service identity*. Its current testnet route is not
-// approved as an origin in a web release until the independent cutover.
+// Hosts that serve testnet or belong to other products. A Solswap release must
+// never name them. The production indexer is PRODUCTION_ORIGIN in solanaIdentity.ts.
 const nonProductionDomains = [
   'test.solswap.io', 'si.soramitsu.io', 'solswap-indexer.sora',
   'solswap-indexer.sora.mon.taira.sora.net', 'taira.sora.org', 'chatgpt.site',

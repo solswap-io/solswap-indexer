@@ -7,14 +7,24 @@ export const TESTNET_RPC = 'https://api.testnet.solana.com'
 export const TESTNET_HOST = '127.0.0.1'
 export const TESTNET_PORT = 18788
 
+/** The one address of the Solswap production indexer: releases, smoke checks and deployment evidence name it. */
+export const PRODUCTION_ORIGIN = 'https://indexer.solswap.io'
+
+/**
+ * Addresses a mainnet deployment may report as its own. Fearless Wallet reads a separate
+ * deployment at the second one and compares the address it reports.
+ */
+export const PUBLIC_ORIGINS: readonly string[] = [PRODUCTION_ORIGIN, 'https://si.soramitsu.io']
+
 export const networks = {
   mainnet: {
+    // A fixed name, not an address: the web release and the wallets compare it.
     serviceId: 'si.soramitsu.io',
     ecosystem: 'solana',
     chainId: 'solana:mainnet',
     network: 'mainnet',
     genesisHash: SOLANA_MAINNET_GENESIS_HASH,
-    publicBaseUrl: 'https://si.soramitsu.io',
+    publicBaseUrl: PRODUCTION_ORIGIN,
   },
   testnet: {
     serviceId: 'solswap-indexer-testnet',

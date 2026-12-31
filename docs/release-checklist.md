@@ -32,7 +32,7 @@ production host.
   then record the deployed image digest, deployment ID, current release commit,
   operator, UTC smoke timestamp, the production `/api/indexer/v1/service-info`
   identity payload, and exact
-  `SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production`
+  `SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production`
   result in `scripts/production-deployment-evidence.json`, set
   `status: ready` and `releaseEnabled: true`, and rerun
   `npm run audit:deployment-evidence -- --require-ready`. If release tooling is
@@ -41,9 +41,9 @@ production host.
 - Run or confirm green CI for branch-flow audit, public artifact audit,
   TODO-debt audit, install, production dependency audit, tests, build, Docker
   image build, and OpenAPI smoke.
-- Confirm `https://si.soramitsu.io` serves the Solswap indexer with a mainnet
-  RPC endpoint and the complete health/service-info identity contract. The
-  2026-12-24 evidence remains blocked by
+- Confirm `https://indexer.solswap.io` serves the Solswap indexer with a mainnet
+  RPC endpoint and the complete health/service-info identity contract. The address
+  does not exist yet, so the 2026-12-31 evidence remains blocked by
   `production-mainnet-identity-config-mismatch` until those checks pass.
 - Confirm the read-only wallet API posture and Solana RPC backoff settings.
 - Run `node scripts/check-testnet-addresses.cjs ../release-programs ../web-release`
@@ -51,12 +51,13 @@ production host.
 - Before a spot release, run
   `npm run smoke:spot -- ../release-programs/tmp/mainnet-deploy/program-ids.json`
   with the reviewed applied mainnet artifact. Record the origin, slot, time and
-  artifact hash. Check all seven launch mints, live guardian, explicit perps,
-  options and primitives disables, DLMM activation, SS/XOR pool funding and the
+  artifact hash. Check all seven launch mints, live guardian, governance executor,
+  explicit perps, options and primitives disables, after a launch with six programs also
+  every other module except DLMM and treasury, DLMM activation, SS/XOR pool funding and the
   four finalized history routes. Require verified deposits, swaps, fee and reward
   claims and exits on the selected deployment before declaring readiness.
-  Keep the SI deployment audit as a separate release gate.
-- Run `SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production`
+  Keep the deployment evidence audit as a separate release gate.
+- Run `SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production`
   against the deployed service and confirm health, service-info, OpenAPI, and
   required wallet routes pass before declaring the release production-ready.
 - Confirm rollback owner, monitoring owner, and release communication channel.
@@ -74,7 +75,7 @@ production host.
 
 - Verify the deployed service is serving the tagged commit.
 - Re-run
-  `SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production`
+  `SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production`
   and confirm health, service-info, OpenAPI, balances, assets, state, history,
   token metadata, and existing Solswap route coverage.
 - Monitor latency, RPC error rates, cache hit rates, and response-shape errors.

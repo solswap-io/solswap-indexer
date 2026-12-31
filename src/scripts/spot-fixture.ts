@@ -1,6 +1,6 @@
 // Offline shape of deploy_mainnet.py's applied program-ids.json. No signing keys.
 import { PublicKey, SYSVAR_CLOCK_PUBKEY } from '@solana/web3.js'
-import { SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
+import { PRODUCTION_ORIGIN, SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
 import { spotRelease } from './spot-release'
 
 export function spotArtifact() {
@@ -24,7 +24,7 @@ export function spotArtifact() {
     mainnetLaunch: { cluster: 'mainnet-beta', mints },
     releaseDefaults: {
       ssMint: mints.ss, xorMint: mints.xor, s3Mint: mints.s3,
-      indexerHttpEndpoint: 'https://fixture.invalid', rpcEndpoint: cluster,
+      indexerHttpEndpoint: PRODUCTION_ORIGIN, rpcEndpoint: cluster,
     },
     programs, releaseProgramIds: ids,
   }

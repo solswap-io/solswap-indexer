@@ -60,8 +60,8 @@ const SOLANA_MAINNET_GENESIS_HASH = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9
 const EXPECTED_SERVICE_ID = 'si.soramitsu.io';
 const contract = {
   scope: 'solswap-indexer-production-deployment-readiness',
-  baseUrl: 'https://si.soramitsu.io',
-  smokeCommand: 'SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production',
+  baseUrl: 'https://indexer.solswap.io',
+  smokeCommand: 'SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production',
   dockerBuildCommand: 'docker build -t solswap-indexer:release .',
   serviceInfo: {
     schemaVersion: 1,
@@ -69,7 +69,7 @@ const contract = {
     ecosystem: 'solana',
     chainId: 'solana:mainnet',
     network: 'mainnet',
-    publicBaseUrl: 'https://si.soramitsu.io',
+    publicBaseUrl: 'https://indexer.solswap.io',
     readOnly: true,
     endpoints: {
       openapi: '/api/indexer/v1/openapi.json'

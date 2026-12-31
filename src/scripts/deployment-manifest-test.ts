@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { nonProductionHost } from '../mainnetPolicy'
+import { networks, PRODUCTION_ORIGIN } from '../solanaIdentity'
 
 const DOCKERFILE = 'Dockerfile'
 const DOCKERIGNORE = '.dockerignore'
@@ -9,6 +11,13 @@ const PRODUCTION_COMPOSE = 'docker-compose.production.yml'
 const PRODUCTION_DOC = 'docs/si-production.md'
 const RELEASE_CHECKLIST = 'docs/release-checklist.md'
 const CI_WORKFLOW = '.github/workflows/ci.yml'
+const EVIDENCE = 'scripts/production-deployment-evidence.json'
+/** Everything that tells an operator where production is, or checks it. */
+const ORIGIN_FILES = [
+  EVIDENCE, 'scripts/audit-deployment-evidence.sh', 'scripts/generate-deployment-evidence-template.sh',
+  'README.md', PRODUCTION_DOC, RELEASE_CHECKLIST, 'docs/production-cutover.md', 'docs/production-hosting.md',
+  'ops/nginx-indexer.conf',
+]
 const DOCKERFILE_FRONTEND = 'docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89'
 const NODE_22_IMAGE = 'node:22-bookworm-slim@sha256:53ada149d435c38b14476cb57e4a7da73c15595aba79bd6971b547ceb6d018bf'
 
@@ -33,6 +42,7 @@ const requiredEnv: Array<[string, string]> = [
 
 /** Settings that the operator chooses, which the container only sees when Compose names them. */
 const operatorSettings = [
+  'PUBLIC_BASE_URL',
   'BATCH_AUCTION_PROGRAM_ID',
   'DLMM_PROGRAM_ID',
   'RFQ_PROGRAM_ID',
@@ -123,6 +133,7 @@ export function validateDeploymentManifest(root = process.cwd()) {
     [/^ {4}mem_limit: 512m\n {4}memswap_limit: 512m$/m, 'Production Compose must bound memory on a shared host.'],
     [/^ {4}cpus: 1\.0$/m, 'Production Compose must bound CPU on a shared host.'],
     [/max-size: 10m\n\s*max-file: "5"/, 'Production Compose must bound the container log.'],
+    [/^ {8}- subnet: 172\.31\.88\.0\/29\n {10}gateway: 172\.31\.88\.1$/m, 'Production Compose must fix the address of the trusted proxy.'],
     [/\/tmp:rw,noexec,nosuid,nodev,size=16m/, 'Production Compose must use a bounded no-exec tmpfs.'],
     [/SOLANA_RPC_ENDPOINT:\s*"\$\{SOLSWAP_SOLANA_RPC_ENDPOINT:\?/, 'Production Compose must require external mainnet RPC configuration.'],
     [/TRUSTED_PROXY_CIDRS:\s*"\$\{SOLSWAP_TRUSTED_PROXY_CIDRS:\?/, 'Production Compose must require explicit trusted proxy CIDRs.'],
@@ -160,7 +171,7 @@ export function validateDeploymentManifest(root = process.cwd()) {
     'SOLANA_RPC_ENDPOINT=https://api.mainnet-beta.solana.com',
     'si.soramitsu.io',
     '/api/indexer/v1/service-info',
-    'SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production',
+    `SOLSWAP_INDEXER_BASE_URL=${PRODUCTION_ORIGIN} npm run smoke:production`,
   ]) {
     assert.match(productionDoc, new RegExp(escapeRegex(requiredText)), `Production docs must mention ${requiredText}.`)
   }
@@ -205,8 +216,29 @@ const assertRejectsFixture = (files: Record<string, string>, expected: RegExp) =
   }
 }
 
+/**
+ * The evidence once named a host that the release policy refuses, so no evidence could
+ * ever have matched a release. Every file must name the one origin the policy accepts.
+ */
+function validateProductionOrigin() {
+  const { protocol, hostname, origin } = new URL(PRODUCTION_ORIGIN)
+  assert.equal(origin, PRODUCTION_ORIGIN)
+  assert.equal(protocol, 'https:')
+  assert.equal(nonProductionHost(new URL(PRODUCTION_ORIGIN)), false, 'The release policy must accept the production origin.')
+  assert.equal(networks.mainnet.publicBaseUrl, PRODUCTION_ORIGIN)
+  const evidence = JSON.parse(readText(process.cwd(), EVIDENCE)) as Record<string, unknown>
+  assert.equal(evidence.baseUrl, PRODUCTION_ORIGIN)
+  assert.equal(evidence.smokeCommand, `SOLSWAP_INDEXER_BASE_URL=${PRODUCTION_ORIGIN} npm run smoke:production`)
+  for (const file of ORIGIN_FILES) {
+    const text = readText(process.cwd(), file)
+    assert.ok(text.includes(hostname), `${file} must name ${hostname}.`)
+    assert.doesNotMatch(text, /SOLSWAP_INDEXER_BASE_URL=https:\/\/(?!indexer\.solswap\.io)/, `${file} must not check another host.`)
+  }
+}
+
 const main = () => {
   validateDeploymentManifest()
+  validateProductionOrigin()
 
   const actualFiles = {
     [DOCKERFILE]: readText(process.cwd(), DOCKERFILE),
@@ -321,6 +353,7 @@ const main = () => {
     ['    mem_limit: 512m\n', /must bound memory on a shared host/],
     ['    cpus: 1.0\n', /must bound CPU on a shared host/],
     ['        max-size: 10m\n', /must bound the container log/],
+    ['          gateway: 172.31.88.1\n', /must fix the address of the trusted proxy/],
   ] as const) {
     assertRejectsFixture({
       ...actualFiles,
@@ -435,11 +468,11 @@ const main = () => {
     {
       ...actualFiles,
       [PRODUCTION_DOC]: actualFiles[PRODUCTION_DOC].replace(
-        'SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production',
+        `SOLSWAP_INDEXER_BASE_URL=${PRODUCTION_ORIGIN} npm run smoke:production`,
         'npm run smoke:production',
       ),
     },
-    /Production docs must mention SOLSWAP_INDEXER_BASE_URL=https:\/\/si\.soramitsu\.io npm run smoke:production/,
+    /Production docs must mention SOLSWAP_INDEXER_BASE_URL=https:\/\/indexer\.solswap\.io npm run smoke:production/,
   )
   assertRejectsFixture(
     {

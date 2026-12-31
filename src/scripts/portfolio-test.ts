@@ -18,7 +18,7 @@ const programs = {
 const Q64 = 1n << 64n
 
 function service(rpc: Record<string, any>, overrides: Partial<Config> = {}) {
-  const config: Config = { host: '127.0.0.1', port: 0, rpcEndpoint: 'http://127.0.0.1:1', batchAuctionProgramId: null,
+  const config: Config = { host: '127.0.0.1', port: 0, publicBaseUrl: 'https://indexer.solswap.io', rpcEndpoint: 'http://127.0.0.1:1', batchAuctionProgramId: null,
     dlmmProgramId: null, rfqProgramId: null, stableswapProgramId: null, ...programs, xorMint: key(9), quoteUsdRate: null,
     accountScanLimit: 3, marketScanLimit: 3, rpcBatchSize: 2, rpcBatchConcurrency: 1, cacheTtlMs: 60_000, cacheMaxEntries: 100,
     corsAllowOrigin: '*', trustedProxyCidrs: [], httpBodyLimitBytes: 65536, rateLimitWindowMs: 60000, rateLimitMax: 100,

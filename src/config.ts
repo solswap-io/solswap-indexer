@@ -1,10 +1,13 @@
 import { clusterApiUrl, PublicKey } from '@solana/web3.js'
 import { isIP } from 'node:net'
 import { nonProductionHost, unusableMainnetKey } from './mainnetPolicy'
+import { PRODUCTION_ORIGIN, PUBLIC_ORIGINS } from './solanaIdentity'
 
 export type Config = {
   host: string
   port: number
+  /** The address clients reach this deployment at, one of PUBLIC_ORIGINS. */
+  publicBaseUrl: string
   rpcEndpoint: string
   batchAuctionProgramId: PublicKey | null
   dlmmProgramId: PublicKey | null
@@ -227,8 +230,14 @@ function rpcEndpointFromEnv(): string {
     throw new Error('SOLANA_RPC_ENDPOINT must not contain a URL fragment.')
   }
   if (nonProductionHost(url)) {
-    throw new Error('SOLANA_RPC_ENDPOINT must target Solana mainnet for the si.soramitsu.io service identity.')
+    throw new Error('SOLANA_RPC_ENDPOINT must target Solana mainnet.')
   }
+  return value
+}
+
+function publicBaseUrlFromEnv(): string {
+  const value = envString('PUBLIC_BASE_URL') ?? PRODUCTION_ORIGIN
+  if (!PUBLIC_ORIGINS.includes(value)) throw new Error(`PUBLIC_BASE_URL must be one of ${PUBLIC_ORIGINS.join(', ')}.`)
   return value
 }
 
@@ -245,6 +254,7 @@ export function loadConfig(): Config {
   const config = {
     host: envString('HOST') ?? '0.0.0.0',
     port: envInt('PORT', 8788, { min: 1, max: 65_535 }),
+    publicBaseUrl: publicBaseUrlFromEnv(),
     rpcEndpoint: rpcEndpointFromEnv(),
     batchAuctionProgramId: envPubkey('BATCH_AUCTION_PROGRAM_ID'),
     dlmmProgramId: envPubkey('DLMM_PROGRAM_ID'),

@@ -17,7 +17,7 @@ write_blocked_manifest() {
   "schemaVersion": 1,
   "scope": "solswap-indexer-production-deployment-readiness",
   "serviceId": "si.soramitsu.io",
-  "baseUrl": "https://si.soramitsu.io",
+  "baseUrl": "https://indexer.solswap.io",
   "status": "blocked",
   "releaseEnabled": false,
   "lastReviewed": "2026-07-10",
@@ -26,7 +26,7 @@ write_blocked_manifest() {
     "live-production-smoke-failing",
     "production-mainnet-identity-config-mismatch"
   ],
-  "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production",
+  "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production",
   "dockerBuildCommand": "docker build -t solswap-indexer:release .",
   "readyVerificationCommands": [
     "npm run test:deployment-evidence-template",
@@ -34,7 +34,7 @@ write_blocked_manifest() {
     "npm run test:deployment-evidence-audit",
     "npm run audit:deployment-evidence -- --require-ready",
     "docker build -t solswap-indexer:release .",
-    "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production"
+    "SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production"
   ],
   "requiredEvidenceFields": [
     "commit",
@@ -60,12 +60,12 @@ write_ready_manifest() {
   "schemaVersion": 1,
   "scope": "solswap-indexer-production-deployment-readiness",
   "serviceId": "si.soramitsu.io",
-  "baseUrl": "https://si.soramitsu.io",
+  "baseUrl": "https://indexer.solswap.io",
   "status": "ready",
   "releaseEnabled": true,
   "lastReviewed": "2026-07-10",
   "blockers": [],
-  "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production",
+  "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production",
   "dockerBuildCommand": "docker build -t solswap-indexer:release .",
   "readyVerificationCommands": [
     "npm run test:deployment-evidence-template",
@@ -73,7 +73,7 @@ write_ready_manifest() {
     "npm run test:deployment-evidence-audit",
     "npm run audit:deployment-evidence -- --require-ready",
     "docker build -t solswap-indexer:release .",
-    "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production"
+    "SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production"
   ],
   "requiredEvidenceFields": [
     "commit",
@@ -92,8 +92,8 @@ write_ready_manifest() {
       "commit": "0123456789abcdef0123456789abcdef01234567",
       "imageDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "deploymentId": "si-release-20260626",
-      "baseUrl": "https://si.soramitsu.io",
-      "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production",
+      "baseUrl": "https://indexer.solswap.io",
+      "smokeCommand": "SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production",
       "deployedAt": "2026-06-26T00:00:00Z",
       "smokePassedAt": "2026-06-26T00:00:00Z",
       "serviceInfo": {
@@ -102,7 +102,7 @@ write_ready_manifest() {
         "ecosystem": "solana",
         "chainId": "solana:mainnet",
         "network": "mainnet",
-        "publicBaseUrl": "https://si.soramitsu.io",
+        "publicBaseUrl": "https://indexer.solswap.io",
         "readOnly": true,
         "endpoints": {
           "openapi": "/api/indexer/v1/openapi.json"
@@ -457,8 +457,14 @@ expect_failure "duplicate deployment id evidence" "duplicate deployment evidence
 
 wrong_base="$tmp_dir/wrong-base.json"
 cp "$ready" "$wrong_base"
-perl -0pi -e 's#https://si.soramitsu.io#https://wrong.example#g' "$wrong_base"
-expect_failure "wrong production base URL evidence" "baseUrl must be https://si.soramitsu.io" run_audit "$wrong_base" --require-ready
+perl -0pi -e 's#https://indexer.solswap.io#https://wrong.example#g' "$wrong_base"
+expect_failure "wrong production base URL evidence" "baseUrl must be https://indexer.solswap.io" run_audit "$wrong_base" --require-ready
+
+# The release policy refuses this host, so evidence for it must not count.
+old_base="$tmp_dir/old-base.json"
+cp "$ready" "$old_base"
+perl -0pi -e 's#https://indexer\.solswap\.io#https://si.soramitsu.io#g' "$old_base"
+expect_failure "evidence for the testnet host" "baseUrl must be https://indexer.solswap.io" run_audit "$old_base" --require-ready
 
 unsupported_top_level="$tmp_dir/unsupported-top-level.json"
 cp "$ready" "$unsupported_top_level"
@@ -484,8 +490,8 @@ expect_failure "unsupported deployment evidence record field" "deploymentEvidenc
 
 wrong_smoke="$tmp_dir/wrong-smoke.json"
 cp "$ready" "$wrong_smoke"
-perl -0pi -e 's/SOLSWAP_INDEXER_BASE_URL=https:\/\/si\.soramitsu\.io npm run smoke:production/npm run smoke:production/g' "$wrong_smoke"
-expect_failure "wrong production smoke command evidence" "smokeCommand must be SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production" run_audit "$wrong_smoke" --require-ready
+perl -0pi -e 's/SOLSWAP_INDEXER_BASE_URL=https:\/\/indexer\.solswap\.io npm run smoke:production/npm run smoke:production/g' "$wrong_smoke"
+expect_failure "wrong production smoke command evidence" "smokeCommand must be SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production" run_audit "$wrong_smoke" --require-ready
 
 missing_service_info="$tmp_dir/missing-service-info.json"
 cp "$ready" "$missing_service_info"

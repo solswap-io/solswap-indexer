@@ -1,8 +1,9 @@
 # Production Cutover
 
 The ordered steps that take this repository from its open pull requests to a
-tagged release on `https://si.soramitsu.io`. `docs/si-production.md` describes the
-contract of that host, `docs/release-checklist.md` lists the gates, and
+tagged release on `https://indexer.solswap.io`. `docs/production-hosting.md` compares the
+servers and holds the commands to install and roll back, `docs/si-production.md` describes
+the contract of the service, `docs/release-checklist.md` lists the gates, and
 `docs/rollback-checklist.md` covers incidents.
 
 Steps 3 to 5 clear the three blockers in
@@ -40,17 +41,24 @@ this digest.
 
 ## 3. Prepare the production environment
 
-Keep this file on the host, outside the repository, readable only by the operator:
+`ops/production.env.template` holds these settings with the values for a proxy on the same
+server. Keep the filled-in file on the host, outside the repository, readable only by the
+operator:
 
 ```sh
 SOLSWAP_INDEXER_IMAGE_REPOSITORY=CHANGE_ME_IMAGE_REPOSITORY
 SOLSWAP_INDEXER_IMAGE_DIGEST=CHANGE_ME_64_HEX_DIGEST
 SOLSWAP_SOLANA_RPC_ENDPOINT=CHANGE_ME_MAINNET_RPC_URL
-SOLSWAP_TRUSTED_PROXY_CIDRS=CHANGE_ME_PROXY_CIDR
+SOLSWAP_TRUSTED_PROXY_CIDRS=172.31.88.1
 
-# Add these lines in step 6, when the mainnet programs exist.
-# BATCH_AUCTION_PROGRAM_ID=CHANGE_ME_BATCH_AUCTION_PROGRAM_ID
+# Step 6, once the mainnet programs and the pool exist. A launch with six programs
+# (`--program-set spot`) has only these three.
 # DLMM_PROGRAM_ID=CHANGE_ME_DLMM_PROGRAM_ID
+# XOR_MINT=CHANGE_ME_XOR_MINT
+# SS_MINT=CHANGE_ME_SS_MINT
+
+# Only after the other programs are deployed.
+# BATCH_AUCTION_PROGRAM_ID=CHANGE_ME_BATCH_AUCTION_PROGRAM_ID
 # RFQ_PROGRAM_ID=CHANGE_ME_RFQ_PROGRAM_ID
 # STABLESWAP_PROGRAM_ID=CHANGE_ME_STABLESWAP_PROGRAM_ID
 # FARMS_PROGRAM_ID=CHANGE_ME_FARMS_PROGRAM_ID
@@ -59,22 +67,21 @@ SOLSWAP_TRUSTED_PROXY_CIDRS=CHANGE_ME_PROXY_CIDR
 # PRIMITIVES_PROGRAM_ID=CHANGE_ME_PRIMITIVES_PROGRAM_ID
 # COVER_PROGRAM_ID=CHANGE_ME_COVER_PROGRAM_ID
 # LAUNCHPAD_PROGRAM_ID=CHANGE_ME_LAUNCHPAD_PROGRAM_ID
-# XOR_MINT=CHANGE_ME_XOR_MINT
-# SS_MINT=CHANGE_ME_SS_MINT
 ```
 
 - The RPC provider must support JSON-RPC batches, `getProgramAccounts` with filters,
-  and version 1 transactions. The public mainnet endpoint is rate-limited and only
-  suits a first smoke check.
+  and version 1 transactions. `docs/production-hosting.md` compares the free ones.
 - `SOLSWAP_TRUSTED_PROXY_CIDRS` is the address of the TLS proxy as the container
-  sees it. For a proxy on the same host that is the gateway of the Compose network.
+  sees it. For a proxy on the same host that is the gateway of the Compose network, which
+  `docker-compose.production.yml` fixes at `172.31.88.1`.
   With a wrong value all clients share one rate limit.
 - Leave `QUOTE_USD_RATE` out. It is a fixed USD price of one XOR that also applies to
   past trades, so it is wrong as soon as the price moves. Without it USD amounts are
   `null` and the web app shows XOR amounts only. The indexer has no price feed.
 - Copy program IDs, `SS_MINT` and `XOR_MINT` from the applied mainnet deployment's
-  `indexer.env`. The current mainnet generator includes `STABLESWAP_PROGRAM_ID`
-  and omits `QUOTE_USD_RATE`. Retain the private RPC and Compose settings above.
+  `indexer.env`. After a launch with six programs it names the DLMM as the only program. It
+  also holds `S3_MINT`, which the indexer does not read. Retain the private RPC and Compose
+  settings above.
 - A program ID or mint that is not a valid key, such as a remaining placeholder,
   stops the service at startup, and the log names the variable.
 - Mainnet startup checks the genesis hash and a positive slot before listening.
@@ -98,7 +105,8 @@ SOLSWAP_TRUSTED_PROXY_CIDRS=CHANGE_ME_PROXY_CIDR
 
 ## 4. Deploy
 
-Keep the digest and configuration of the running deployment. Then, on the host:
+Follow `docs/production-hosting.md`, which wraps these commands in a systemd service. Keep the
+digest and configuration of the running deployment. The commands by hand, on the host:
 
 ```sh
 docker compose --env-file <environment-file> -f docker-compose.production.yml config --quiet
@@ -106,7 +114,7 @@ docker compose --env-file <environment-file> -f docker-compose.production.yml up
 curl -fsS http://127.0.0.1:8788/api/indexer/v1/health
 ```
 
-`config` without `--quiet` prints the RPC URL. Route `https://si.soramitsu.io` to
+`config` without `--quiet` prints the RPC URL. Route `https://indexer.solswap.io` to
 `127.0.0.1:8788` only after the health request succeeds.
 
 ## 5. Smoke check and evidence
@@ -114,7 +122,7 @@ curl -fsS http://127.0.0.1:8788/api/indexer/v1/health
 From a checkout of the release commit, with dependencies installed:
 
 ```sh
-export SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io
+export SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io
 npm run smoke:production
 ```
 
@@ -165,19 +173,20 @@ After deploying the mainnet programs and creating the pool, add the program IDs,
 deployment ID. Compare the service's IDs with the deployed addresses.
 
 ```sh
-curl -fsS https://si.soramitsu.io/api/indexer/v1/health
+curl -fsS https://indexer.solswap.io/api/indexer/v1/health
 ```
 
 `capabilities.routePrograms`, `capabilities.modulePrograms`,
-`capabilities.quoteMint` and `capabilities.spotMarket` must show them all. Open the portfolio of a wallet with known
+`capabilities.quoteMint` and `capabilities.spotMarket` must show every address you set. After
+a launch with six programs the DLMM is the only program in the list. Open the portfolio of a wallet with known
 positions. The web app gives up on a request after 4.5 seconds, so the first answer,
 which is not cached, must arrive faster than that.
 
-The owner must supply the reviewed mainnet indexer origin for the web app.
-Keep `CHANGE_ME_SORACLOUD_ROUTE_HOST` unresolved until then. The web validator
-and spot comparison currently classify SI and both registered Soracloud routes
-as testnet. If an operator migrates an existing route, independently verify the
-new deployment and review both validators before reclassifying that host.
+The release names the indexer as `https://indexer.solswap.io`: it is the `--indexer` option of
+`deploy_mainnet.py` and replaces `CHANGE_ME_SORACLOUD_ROUTE_HOST` in the launch runbook. Keep that
+placeholder until the owner has approved the address and the smoke check of step 5 has passed.
+`smoke:spot` accepts no other address. All validators refuse SI, `test.solswap.io` and both
+Soracloud routes, which serve testnet.
 
 After the authorized deployment, compare the service at the applied release's
 `releaseDefaults.indexerHttpEndpoint` with the reviewed launch artifact.
@@ -189,17 +198,19 @@ npm run smoke:spot -- ../release-programs/tmp/mainnet-deploy/program-ids.json
 The default smoke first validates the applied program and mint records and
 public HTTPS endpoints. The public RPC URL must be free of credentials, query
 strings and fragments. It checks all seven launch mints, including the pinned
-USDC and USDT addresses, and compares the indexer's four spot routes, ten
-read-only program IDs, mainnet identity, freshness and SS/XOR pool with this
-release. `--artifact-only` runs just the offline comparison of the deployment
+USDC and USDT addresses, and compares the indexer's routes, program IDs, mainnet
+identity, freshness and SS/XOR pool with this release. After a launch with six
+programs (`programSet` is `spot`) the indexer must name the DLMM and no other
+program. After a full launch it must name four routes and six modules. `--artifact-only` runs just the offline comparison of the deployment
 records. `--indexer-only` also checks the indexer's live health.
 
 The full command verifies mainnet genesis and one finalized RPC snapshot.
 It requires a live guardian, an active registry, a timelock, restricted pool
 creation, the configured DLMM and a funded SS/XOR pool. It checks SPL mint
 precision and the S3 and S3_LP authorities. Perps, options and primitives must
-be explicitly disabled in the registry. Their read-only program IDs are
-needed to verify those switches. The smoke makes no changes on chain.
+be explicitly disabled in the registry. After a launch with six programs the same holds
+for every module except the DLMM and the treasury. The registry must obey the executor
+account of the governance program. The smoke makes no changes on chain.
 
 The command then checks all four public history routes. Use the pool from
 `capabilities.spotMarket.pool` and the canonical mint addresses in the query.
@@ -228,7 +239,7 @@ returns HTTP 503. Never treat it as an empty balance.
 Record the artifact hash, origin, observed slot and timestamp with the release.
 Verify program bytes, the approved RPC provider and live end-to-end fills
 independently. An empty history page alone cannot prove a trade or withdrawal.
-SI still needs its own production smoke and deployment evidence.
+The production smoke and deployment evidence of step 5 are separate gates.
 
 ## 7. Release PR, tag, and release
 
@@ -254,13 +265,13 @@ If step 3 prints a file, build and deploy the merge commit and renew the evidenc
 
 ## Rollback
 
-Set `SOLSWAP_INDEXER_IMAGE_DIGEST` to the last known-good digest, restore the
-environment that belonged to it, repeat the `up -d` command, and run the smoke check.
+`docs/production-hosting.md` has the commands. Set `SOLSWAP_INDEXER_IMAGE_DIGEST` to the last
+known-good digest, restore the environment that belonged to it, restart the service, and run
+the smoke check.
 Every release after this one can go back to this one.
 
-The first release has no known-good predecessor: the deployment it replaces reads
-testnet and fails the smoke check. If the first release fails, remove the Solswap
+The first release has no predecessor. If it fails, remove the Solswap
 program IDs when only the Solswap endpoints are affected, which leaves the wallet
-endpoints running. Otherwise take the host offline and prepare a hotfix. Do not route
-mainnet clients back to the old deployment. The web app shows no indexed data while
+endpoints running. Otherwise take the address offline and prepare a hotfix. Do not point it
+at a testnet deployment. The web app shows no indexed data while
 the host is down; trading does not depend on it.

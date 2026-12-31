@@ -61,7 +61,7 @@ const validRoutes = (): Routes => ({
       ecosystem: 'solana',
       chainId: 'solana:mainnet',
       network: 'mainnet',
-      publicBaseUrl: 'https://si.soramitsu.io',
+      publicBaseUrl: 'https://indexer.solswap.io',
       readOnly: true,
       endpoints: {
         openapi: '/api/indexer/v1/openapi.json',
@@ -143,7 +143,7 @@ const assertSmokeRejectsFetchFailure = async (error: Error, expected: RegExp) =>
     throw error
   }) as typeof fetch
   try {
-    await assert.rejects(() => runProductionSmoke('https://si.soramitsu.io'), expected)
+    await assert.rejects(() => runProductionSmoke('https://indexer.solswap.io'), expected)
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -176,8 +176,8 @@ async function testSpotRelease() {
     'https://test.solswap.io.', 'https://indexer.test.solswap.io', 'https://preview.chatgpt.site',
     undefined, 'https://si.soramitsu.io', 'https://solswap-indexer.sora', 'https://solswap-indexer.sora.mon.taira.sora.net',
     'https://taira.sora.org', 'https://si.soramitsu.io./', 'https://CHANGE_ME_SORACLOUD_ROUTE_HOST',
-    'http://fixture.invalid', 'https://fixture.invalid/sorafs/', 'https://fixture.invalid?key=secret',
-    'https://token@fixture.invalid', 'https://127.0.0.1', 'https://testnet.invalid',
+    'http://indexer.solswap.io', 'https://indexer.solswap.io/sorafs/', 'https://indexer.solswap.io?key=secret',
+    'https://token@indexer.solswap.io', 'https://127.0.0.1', 'https://testnet.invalid',
   ]) {
     assert.throws(() => spotRelease({ ...applied, releaseDefaults: { ...applied.releaseDefaults, indexerHttpEndpoint } }),
       /reviewed mainnet indexer HTTPS origin/)
@@ -226,7 +226,7 @@ async function testSpotRelease() {
     spotMarket: { pool: spotRelease(applied).pool, baseMint: applied.releaseDefaults.ssMint, quoteMint: xor, commitment: 'finalized' },
   }
   const compare = (override: object, health: object = {}) => runSpotSmoke(applied, async (url, options) => {
-    assert.equal(url.href, 'https://fixture.invalid/api/indexer/v1/health')
+    assert.equal(url.href, 'https://indexer.solswap.io/api/indexer/v1/health')
     assert.equal(options?.redirect, 'manual')
     return Response.json({
       ...validRoutes()['/api/indexer/v1/health'].body as object, ...health,
@@ -255,7 +255,7 @@ const main = async () => {
   })
 
   await assertSmokeRejectsBeforeFetch(
-    'https://operator:secret@si.soramitsu.io',
+    'https://operator:secret@indexer.solswap.io',
     /Solswap production smoke URL must not contain credentials/
   )
   await assertSmokeRejectsBeforeFetch(
@@ -263,17 +263,17 @@ const main = async () => {
     /Solswap production smoke URL must use http or https/
   )
   await assertSmokeRejectsBeforeFetch(
-    'https://si.soramitsu.io?token=secret#fragment',
+    'https://indexer.solswap.io?token=secret#fragment',
     /Solswap production smoke URL must not contain query strings or fragments/
   )
   await assertSmokeRejectsBeforeFetch(
-    'http://si.soramitsu.io',
+    'http://indexer.solswap.io',
     /Solswap production smoke URL must use HTTPS outside localhost smoke tests/
   )
 
   for (const [input, forbidden] of [
-    ['https://operator:must-not-leak@si.soramitsu.io', 'operator:must-not-leak'],
-    ['https://si.soramitsu.io?token=must-not-leak#must-not-leak-fragment', 'must-not-leak'],
+    ['https://operator:must-not-leak@indexer.solswap.io', 'operator:must-not-leak'],
+    ['https://indexer.solswap.io?token=must-not-leak#must-not-leak-fragment', 'must-not-leak'],
   ]) {
     const result = spawnSync(
       resolve(process.cwd(), 'node_modules/.bin/tsx'),
@@ -282,7 +282,7 @@ const main = async () => {
     )
     const output = `${result.stdout}${result.stderr}`
     assert.notEqual(result.status, 0)
-    assert.match(output, /solswap production smoke failed for https:\/\/si\.soramitsu\.io\//)
+    assert.match(output, /solswap production smoke failed for https:\/\/indexer\.solswap\.io\//)
     assert.doesNotMatch(output, new RegExp(forbidden.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   }
 
@@ -308,7 +308,7 @@ const main = async () => {
 
   const startedAt = Date.now()
   await assert.rejects(
-    () => runProductionSmoke('https://si.soramitsu.io', {
+    () => runProductionSmoke('https://indexer.solswap.io', {
       timeoutMs: 25,
       fetchImpl: async () => new Promise<Response>(() => undefined),
     }),
@@ -343,22 +343,22 @@ const main = async () => {
 
   const tonHealth = validRoutes()
   tonHealth['/api/indexer/v1/health'].body = { lastMasterSeqno: 123 }
-  await assertSmokeRejects(tonHealth, /SI production routing points at a TON indexer contract/)
+  await assertSmokeRejects(tonHealth, /Production routing points at a TON indexer contract/)
 
   const genericHealth = validRoutes()
   genericHealth['/api/indexer/v1/health'].body = { status: 'ok' }
-  await assertSmokeRejects(genericHealth, /SI production routing does not expose the Solswap health contract/)
+  await assertSmokeRejects(genericHealth, /Production routing does not expose the Solswap health contract/)
 
   const networkError = new TypeError('fetch failed', {
-    cause: Object.assign(new Error('getaddrinfo ENOTFOUND si.soramitsu.io'), {
+    cause: Object.assign(new Error('getaddrinfo ENOTFOUND indexer.solswap.io'), {
       code: 'ENOTFOUND',
       syscall: 'getaddrinfo',
-      hostname: 'si.soramitsu.io',
+      hostname: 'indexer.solswap.io',
     }),
   })
   await assertSmokeRejectsFetchFailure(
     networkError,
-    /\/api\/indexer\/v1\/health request to https:\/\/si\.soramitsu\.io\/api\/indexer\/v1\/health failed: fetch failed; cause: getaddrinfo ENOTFOUND si\.soramitsu\.io; code=ENOTFOUND; syscall=getaddrinfo; hostname=si\.soramitsu\.io.*Production routing must serve the Solswap indexer contract at si\.soramitsu\.io/
+    /\/api\/indexer\/v1\/health request to https:\/\/indexer\.solswap\.io\/api\/indexer\/v1\/health failed: fetch failed; cause: getaddrinfo ENOTFOUND indexer\.solswap\.io; code=ENOTFOUND; syscall=getaddrinfo; hostname=indexer\.solswap\.io.*Production routing must serve the Solswap indexer contract at indexer\.solswap\.io/
   )
 
   const secretTransportError = new TypeError(
@@ -370,7 +370,7 @@ const main = async () => {
   }) as typeof fetch
   try {
     let message = ''
-    await runProductionSmoke('https://si.soramitsu.io').catch((error) => {
+    await runProductionSmoke('https://indexer.solswap.io').catch((error) => {
       message = String(error)
     })
     assert.match(message, /token=\[REDACTED\]/)
@@ -386,7 +386,7 @@ const main = async () => {
   }
   await assertSmokeRejects(
     oldDeployedHealth,
-    /health serviceId must be si\.soramitsu\.io; received <missing>.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+    /health serviceId must be si\.soramitsu\.io; received <missing>.*Deploy the current solswap-indexer image to indexer\.solswap\.io/
   )
 
   const wrongHealthIdentity = validRoutes()
@@ -445,7 +445,7 @@ const main = async () => {
 
   const missingServiceInfo = validRoutes()
   delete missingServiceInfo['/api/indexer/v1/service-info']
-  await assertSmokeRejects(missingServiceInfo, /deploy the current solswap-indexer image to si\.soramitsu\.io/)
+  await assertSmokeRejects(missingServiceInfo, /deploy the current solswap-indexer image to indexer\.solswap\.io/)
 
   const serviceInfoDeploying = validRoutes()
   serviceInfoDeploying['/api/indexer/v1/service-info'] = {
@@ -455,7 +455,7 @@ const main = async () => {
   }
   await assertSmokeRejects(
     serviceInfoDeploying,
-    /\/api\/indexer\/v1\/service-info returned HTTP 503\. Body preview: deploy in progress\..*deploy the current solswap-indexer image to si\.soramitsu\.io/
+    /\/api\/indexer\/v1\/service-info returned HTTP 503\. Body preview: deploy in progress\..*deploy the current solswap-indexer image to indexer\.solswap\.io/
   )
 
   const secretErrorBody = validRoutes()
@@ -477,7 +477,7 @@ const main = async () => {
   delete (missingSchemaVersion['/api/indexer/v1/service-info'].body as Record<string, unknown>).schemaVersion
   await assertSmokeRejects(
     missingSchemaVersion,
-    /service-info schemaVersion must be 1; received <missing>.*Production service-info must expose schemaVersion=1, serviceId=si\.soramitsu\.io.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+    /service-info schemaVersion must be 1; received <missing>.*Production service-info must expose schemaVersion=1, serviceId=si\.soramitsu\.io.*Deploy the current solswap-indexer image to indexer\.solswap\.io/
   )
 
   const wrongIdentity = validRoutes()
@@ -493,7 +493,7 @@ const main = async () => {
   }
   await assertSmokeRejects(
     wrongIdentity,
-    /service-info serviceId must be si\.soramitsu\.io; received ti\.soramitsu\.io.*Production service-info must expose schemaVersion=1, serviceId=si\.soramitsu\.io.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+    /service-info serviceId must be si\.soramitsu\.io; received ti\.soramitsu\.io.*Production service-info must expose schemaVersion=1, serviceId=si\.soramitsu\.io.*Deploy the current solswap-indexer image to indexer\.solswap\.io/
   )
 
   const wrongNetwork = validRoutes()
@@ -505,6 +505,22 @@ const main = async () => {
     wrongNetwork,
     /service-info network must be mainnet; received testnet.*Production service-info must expose schemaVersion=1, serviceId=si\.soramitsu\.io/
   )
+
+  // Each reviewed address must report itself, so a deployment made for one cannot pass behind the other.
+  for (const [checked, reported, accepted] of [
+    ['https://indexer.solswap.io', 'https://indexer.solswap.io', true],
+    ['https://indexer.solswap.io', 'https://si.soramitsu.io', false],
+    ['https://si.soramitsu.io', 'https://si.soramitsu.io', true],
+    ['https://si.soramitsu.io', 'https://indexer.solswap.io', false],
+  ] as const) {
+    const routes = validRoutes()
+    Object.assign(routes['/api/indexer/v1/service-info'].body as object, { publicBaseUrl: reported })
+    const smoke = runProductionSmoke(checked, {
+      fetchImpl: async (url) => Response.json(routes[url.pathname].body),
+    })
+    if (accepted) await smoke
+    else await assert.rejects(smoke, new RegExp(`publicBaseUrl must be ${checked}; received ${reported}`))
+  }
 
   const nonJson = validRoutes()
   nonJson['/api/indexer/v1/health'] = {
@@ -528,7 +544,7 @@ const main = async () => {
   delete spec.paths['/api/indexer/v1/tokens/metadata']
   await assertSmokeRejects(
     missingOpenApiPath,
-    /OpenAPI is missing \/api\/indexer\/v1\/tokens\/metadata.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+    /OpenAPI is missing \/api\/indexer\/v1\/tokens\/metadata.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to indexer\.solswap\.io/
   )
 
   const missingTitle = validRoutes()
@@ -538,7 +554,7 @@ const main = async () => {
   }
   await assertSmokeRejects(
     missingTitle,
-    /OpenAPI title must be Solswap Indexer API; received <missing>.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+    /OpenAPI title must be Solswap Indexer API; received <missing>.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to indexer\.solswap\.io/
   )
 
   const wrongTitle = validRoutes()
@@ -549,7 +565,7 @@ const main = async () => {
   }
   await assertSmokeRejects(
     wrongTitle,
-    /OpenAPI title must be Solswap Indexer API; received TONSWAP Indexer API.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to si\.soramitsu\.io/
+    /OpenAPI title must be Solswap Indexer API; received TONSWAP Indexer API.*Production OpenAPI must expose title Solswap Indexer API.*Deploy the current solswap-indexer image to indexer\.solswap\.io/
   )
 
   process.stdout.write('solswap production smoke adversarial tests passed\n')

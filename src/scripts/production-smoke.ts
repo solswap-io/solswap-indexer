@@ -1,4 +1,4 @@
-import { SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
+import { PRODUCTION_ORIGIN, PUBLIC_ORIGINS, SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
 
 type OpenApiSpec = {
   info?: {
@@ -42,7 +42,8 @@ export type ProductionSmokeOptions = {
   maxHealthAgeSec?: number
 }
 
-const DEFAULT_BASE_URL = 'https://si.soramitsu.io'
+const DEFAULT_BASE_URL = PRODUCTION_ORIGIN
+const PRODUCTION_HOST = new URL(PRODUCTION_ORIGIN).hostname
 const BODY_PREVIEW_LIMIT = 300
 const DIAGNOSTIC_LIMIT = 300
 const DEFAULT_TIMEOUT_MS = 10_000
@@ -54,11 +55,11 @@ const MAX_HEALTH_AGE_SEC = 3_600
 const FUTURE_TIMESTAMP_TOLERANCE_SEC = 30
 const JSON_CONTENT_TYPE = /^application\/(?:json|[a-z0-9!#$&^_.+-]+\+json)(?:\s*;\s*[a-z0-9!#$%&'*+.^_`|~-]+\s*=\s*(?:[a-z0-9!#$%&'*+.^_`|~-]+|"[^"\r\n]*"))*\s*$/i
 const SOLSWAP_HEALTH_DEPLOYMENT_HINT =
-  `Production health must expose ok=true, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, network=mainnet, genesisHash=${SOLANA_MAINNET_GENESIS_HASH}, a positive latestSlot, a fresh syncedAt from live RPC, and the capabilities object. Deploy the current solswap-indexer image to si.soramitsu.io.`
-const SOLSWAP_SERVICE_INFO_DEPLOYMENT_HINT =
-  'Production service-info must expose schemaVersion=1, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, network=mainnet, publicBaseUrl=https://si.soramitsu.io, readOnly=true, and endpoints.openapi=/api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to si.soramitsu.io.'
+  `Production health must expose ok=true, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, network=mainnet, genesisHash=${SOLANA_MAINNET_GENESIS_HASH}, a positive latestSlot, a fresh syncedAt from live RPC, and the capabilities object. Deploy the current solswap-indexer image to ${PRODUCTION_HOST}.`
+const serviceInfoDeploymentHint = (publicBaseUrl: string) =>
+  `Production service-info must expose schemaVersion=1, serviceId=si.soramitsu.io, ecosystem=solana, chainId=solana:mainnet, network=mainnet, publicBaseUrl=${publicBaseUrl}, readOnly=true, and endpoints.openapi=/api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to ${new URL(publicBaseUrl).hostname}.`
 const SOLSWAP_OPENAPI_DEPLOYMENT_HINT =
-  'Production OpenAPI must expose title Solswap Indexer API and required Solana wallet and Solswap web app routes at /api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to si.soramitsu.io.'
+  `Production OpenAPI must expose title Solswap Indexer API and required Solana wallet and Solswap web app routes at /api/indexer/v1/openapi.json. Deploy the current solswap-indexer image to ${PRODUCTION_HOST}.`
 
 export function normalizeBaseUrl(value: string): URL {
   const url = new URL(value)
@@ -243,12 +244,12 @@ function requestFailureReason(error: unknown): string {
 
 function deploymentHint(path: string): string {
   if (path === '/api/indexer/v1/service-info') {
-    return 'Production routing must serve the Solswap v1 wallet API; deploy the current solswap-indexer image to si.soramitsu.io and expose /api/indexer/v1/service-info.'
+    return `Production routing must serve the Solswap v1 wallet API; deploy the current solswap-indexer image to ${PRODUCTION_HOST} and expose /api/indexer/v1/service-info.`
   }
   if (path === '/api/indexer/v1/openapi.json') {
     return 'Production routing must serve the Solswap OpenAPI contract at /api/indexer/v1/openapi.json.'
   }
-  return 'Production routing must serve the Solswap indexer contract at si.soramitsu.io.'
+  return `Production routing must serve the Solswap indexer contract at ${PRODUCTION_HOST}.`
 }
 
 async function fetchJson(
@@ -314,9 +315,9 @@ function assertHealthField(value: unknown, expected: string, message: string) {
   }
 }
 
-function assertServiceInfoField(value: unknown, expected: unknown, message: string) {
+function assertServiceInfoField(value: unknown, expected: unknown, message: string, publicBaseUrl: string) {
   if (value !== expected) {
-    throw new Error(`${message}; received ${formatValue(value)}. ${SOLSWAP_SERVICE_INFO_DEPLOYMENT_HINT}`)
+    throw new Error(`${message}; received ${formatValue(value)}. ${serviceInfoDeploymentHint(publicBaseUrl)}`)
   }
 }
 
@@ -384,10 +385,10 @@ export async function runProductionSmoke(
   )
   const health = await fetchJson(baseUrl, '/api/indexer/v1/health', requestOptions) as HealthInfo
   if ('lastMasterSeqno' in health) {
-    throw new Error('SI production routing points at a TON indexer contract: health contains lastMasterSeqno. Route si.soramitsu.io to the Solswap indexer deployment.')
+    throw new Error(`Production routing points at a TON indexer contract: health contains lastMasterSeqno. Route ${PRODUCTION_HOST} to the Solswap indexer deployment.`)
   }
   if (health.ok !== true) {
-    throw new Error(`SI production routing does not expose the Solswap health contract: expected ok=true, received keys ${objectKeys(health)}. ${SOLSWAP_HEALTH_DEPLOYMENT_HINT}`)
+    throw new Error(`Production routing does not expose the Solswap health contract: expected ok=true, received keys ${objectKeys(health)}. ${SOLSWAP_HEALTH_DEPLOYMENT_HINT}`)
   }
   assertHealthField(health.serviceId, 'si.soramitsu.io', 'health serviceId must be si.soramitsu.io')
   assertHealthField(health.ecosystem, 'solana', 'health ecosystem must be solana')
@@ -416,23 +417,19 @@ export async function runProductionSmoke(
     throw new Error(`health capabilities must be an object; received ${formatValue(health.capabilities)}. ${SOLSWAP_HEALTH_DEPLOYMENT_HINT}`)
   }
 
+  // A reviewed address must report itself. Anything else, such as a local test, reports the production address.
+  const publicBaseUrl = PUBLIC_ORIGINS.includes(baseUrl.origin) ? baseUrl.origin : PRODUCTION_ORIGIN
   const serviceInfo = await fetchJson(baseUrl, '/api/indexer/v1/service-info', requestOptions) as ServiceInfo
-  assertServiceInfoField(serviceInfo.serviceId, 'si.soramitsu.io', 'service-info serviceId must be si.soramitsu.io')
-  assertServiceInfoField(serviceInfo.schemaVersion, 1, 'service-info schemaVersion must be 1')
-  assertServiceInfoField(serviceInfo.ecosystem, 'solana', 'service-info ecosystem must be solana')
-  assertServiceInfoField(serviceInfo.chainId, 'solana:mainnet', 'service-info chainId must be solana:mainnet')
-  assertServiceInfoField(serviceInfo.network, 'mainnet', 'service-info network must be mainnet')
-  assertServiceInfoField(
-    serviceInfo.publicBaseUrl,
-    'https://si.soramitsu.io',
-    'service-info publicBaseUrl must be https://si.soramitsu.io',
-  )
-  assertServiceInfoField(serviceInfo.readOnly, true, 'service-info readOnly must be true')
-  assertServiceInfoField(
-    serviceInfo.endpoints?.openapi,
-    '/api/indexer/v1/openapi.json',
-    'service-info openapi endpoint must be /api/indexer/v1/openapi.json',
-  )
+  for (const [name, value, expected] of [
+    ['serviceId', serviceInfo.serviceId, 'si.soramitsu.io'],
+    ['schemaVersion', serviceInfo.schemaVersion, 1],
+    ['ecosystem', serviceInfo.ecosystem, 'solana'],
+    ['chainId', serviceInfo.chainId, 'solana:mainnet'],
+    ['network', serviceInfo.network, 'mainnet'],
+    ['publicBaseUrl', serviceInfo.publicBaseUrl, publicBaseUrl],
+    ['readOnly', serviceInfo.readOnly, true],
+    ['openapi endpoint', serviceInfo.endpoints?.openapi, '/api/indexer/v1/openapi.json'],
+  ] as const) assertServiceInfoField(value, expected, `service-info ${name} must be ${expected}`, publicBaseUrl)
 
   const spec = await fetchJson(baseUrl, '/api/indexer/v1/openapi.json', requestOptions) as OpenApiSpec
   assertOpenApiTitle(spec.info?.title)

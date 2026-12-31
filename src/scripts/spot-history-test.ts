@@ -10,7 +10,7 @@ import { spotRelease, verifySpotPages } from './spot-release'
 
 const release = spotRelease(spotArtifact())
 const config: Config = {
-  host: '127.0.0.1', port: 0, rpcEndpoint: release.rpc,
+  host: '127.0.0.1', port: 0, publicBaseUrl: 'https://indexer.solswap.io', rpcEndpoint: release.rpc,
   batchAuctionProgramId: null, dlmmProgramId: new PublicKey(release.routePrograms.dlmm),
   rfqProgramId: null, stableswapProgramId: null, farmsProgramId: null, perpsProgramId: null,
   optionsProgramId: null, primitivesProgramId: null, coverProgramId: null, launchpadProgramId: null,

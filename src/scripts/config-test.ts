@@ -5,11 +5,13 @@ import { PublicKey } from '@solana/web3.js'
 
 import { loadConfig } from '../config'
 import { startupFailureLogContext } from '../index'
+import { PRODUCTION_ORIGIN } from '../solanaIdentity'
 import testnetAddresses from '../testnetAddresses.json'
 
 const controlledKeys = [
   'HOST',
   'PORT',
+  'PUBLIC_BASE_URL',
   'SOLANA_RPC_ENDPOINT',
   'BATCH_AUCTION_PROGRAM_ID',
   'DLMM_PROGRAM_ID',
@@ -184,6 +186,13 @@ for (const host of [
 assert.ok(testnetAddresses.includes('6tDpj46pPRtJz2ZmMcpqKCSf8JWs3f64rB2tz1qac87C'))
 assert.ok(testnetAddresses.includes('6dFZf4qLcfQyL4vYQX8HfdvxSq3A3zxkfbYSQ1idMCyY'))
 
+// The deployment reports the Solswap address unless the operator picks the other reviewed one.
+assert.equal(withCleanConfigEnv({}, loadConfig).publicBaseUrl, PRODUCTION_ORIGIN)
+assert.equal(withCleanConfigEnv({ PUBLIC_BASE_URL: 'https://si.soramitsu.io' }, loadConfig).publicBaseUrl, 'https://si.soramitsu.io')
+for (const PUBLIC_BASE_URL of ['https://test.solswap.io', PRODUCTION_ORIGIN + '/', 'http://indexer.solswap.io', 'https://example.org']) {
+  expectConfigFailure({ PUBLIC_BASE_URL }, /PUBLIC_BASE_URL must be one of/)
+}
+
 expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'not a URL' }, /must be a valid http or https URL/)
 expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'ftp://rpc.example.org' }, /must be a valid http or https URL/)
 expectConfigFailure({ SOLANA_RPC_ENDPOINT: 'http://rpc.example.org' }, /must use HTTPS outside localhost/)
@@ -203,11 +212,11 @@ assert.equal(
 )
 expectConfigFailure(
   { SOLANA_RPC_ENDPOINT: 'https://api.testnet.solana.com' },
-  /must target Solana mainnet for the si\.soramitsu\.io service identity/,
+  /must target Solana mainnet/,
 )
 expectConfigFailure(
   { SOLANA_RPC_ENDPOINT: 'https://api.devnet.solana.com' },
-  /must target Solana mainnet for the si\.soramitsu\.io service identity/,
+  /must target Solana mainnet/,
 )
 
 // The operator must learn which variable is wrong, without the provider URL in the log.

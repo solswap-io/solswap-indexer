@@ -1,6 +1,11 @@
-# SI Production Deployment
+# Production Service Contract
 
-This service is the Solana/Solswap read-only indexer backing `https://si.soramitsu.io`.
+This service is the read-only Solana and Solswap indexer. Production is
+`https://indexer.solswap.io`. It is not deployed yet.
+
+`si.soramitsu.io` is the name of the service in `serviceId`, called SI below. The web release and
+Fearless Wallet compare that name. It is not the address of production: the host
+`https://si.soramitsu.io` serves testnet and other products, and every release check refuses it.
 
 ## Required Public Contract
 
@@ -37,20 +42,19 @@ This service is the Solana/Solswap read-only indexer backing `https://si.soramit
 
 ## Current Production Identity/Configuration Blocker
 
-Live evidence reviewed on 2026-12-24 confirms that `https://si.soramitsu.io`
-serves the Solana/Solswap indexer rather than the TON indexer. Production is
-still blocked by `production-mainnet-identity-config-mismatch`: the health
-payload advertises `https://api.testnet.solana.com`, omits `serviceId`,
-`ecosystem`, `chainId`, and `network`, and both
-`GET /api/indexer/v1/service-info` and `GET /api/indexer/v1/openapi.json` return
-404. Deploy this repository's current mainnet identity contract, in the order
-given in `docs/production-cutover.md`, before setting `releaseEnabled` to `true`.
+No deployment has the mainnet identity. `indexer.solswap.io` has no DNS record.
+The host `si.soramitsu.io`, which earlier evidence named, still answered from testnet on
+2026-12-31: its health payload names `https://api.testnet.solana.com` and
+`GET /api/indexer/v1/service-info` returns 404. Production therefore stays blocked by
+`production-mainnet-identity-config-mismatch`. Deploy this repository's current mainnet
+identity contract, in the order given in `docs/production-cutover.md`, before setting
+`releaseEnabled` to `true`.
 
 The smoke check must continue to reject a future routing regression. A health
 payload containing TON-only fields such as `lastMasterSeqno`, or an OpenAPI
 title of `TONSWAP Indexer API`, means the host is misrouted.
 
-Do not integrate wallets against SI until the production smoke check passes.
+Do not integrate wallets against the service until the production smoke check passes.
 
 ## Recommended Environment
 
@@ -59,7 +63,7 @@ HOST=0.0.0.0
 PORT=8788
 SOLANA_RPC_ENDPOINT=https://api.mainnet-beta.solana.com
 CORS_ALLOW_ORIGIN=*
-TRUSTED_PROXY_CIDRS=10.0.0.0/24
+TRUSTED_PROXY_CIDRS=172.31.88.1
 HTTP_BODY_LIMIT_BYTES=65536
 RATE_LIMIT_WINDOW_MS=60000
 RATE_LIMIT_MAX=120
@@ -74,8 +78,8 @@ LOG_LEVEL=info
 Configure the Solswap program IDs, `XOR_MINT` and `SS_MINT` once the mainnet
 programs and pool are deployed. See [production cutover](production-cutover.md).
 The wallet-only service omits `capabilities.spotMarket`. Dedicated SS/XOR
-market and liquidity routes then return HTTP 503. The public mainnet RPC endpoint is rate-limited and only suits a first
-smoke check.
+market and liquidity routes then return HTTP 503. See [production hosting](production-hosting.md)
+for the limits of the public mainnet RPC endpoint and of the free providers.
 
 Treat the complete `SOLANA_RPC_ENDPOINT` as a secret-capable value. URL
 userinfo and fragments are rejected, while provider paths/query parameters are
@@ -93,13 +97,14 @@ docker build -t solswap-indexer:release .
 The production Compose contract requires an immutable image reference, reviewed
 mainnet RPC URL, and the exact canonical, non-overlapping CIDRs of the local TLS
 proxy. It binds only to loopback and applies a read-only filesystem, dropped
-capabilities, `no-new-privileges`, PID limits, and a no-exec tmpfs:
+capabilities, `no-new-privileges`, limits for memory, CPU, PIDs and logs, and a no-exec
+tmpfs:
 
 ```sh
 export SOLSWAP_INDEXER_IMAGE_REPOSITORY=registry.example/solswap-indexer
 export SOLSWAP_INDEXER_IMAGE_DIGEST=<reviewed-64-hex-digest>
 export SOLSWAP_SOLANA_RPC_ENDPOINT=https://api.mainnet-beta.solana.com
-export SOLSWAP_TRUSTED_PROXY_CIDRS=172.20.0.0/24
+export SOLSWAP_TRUSTED_PROXY_CIDRS=172.31.88.1
 docker compose -f docker-compose.production.yml config
 docker compose -f docker-compose.production.yml up -d
 ```
@@ -108,12 +113,12 @@ For an equivalent one-container run, retain those runtime restrictions:
 
 ```sh
 docker run --rm --read-only --init --user node --cap-drop ALL \
-  --security-opt no-new-privileges=true --pids-limit 128 \
+  --security-opt no-new-privileges=true --pids-limit 128 --memory 512m --cpus 1 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
   -p 127.0.0.1:8788:8788 \
   -e SOLANA_RPC_ENDPOINT=https://api.mainnet-beta.solana.com \
   -e CORS_ALLOW_ORIGIN=* \
-  -e TRUSTED_PROXY_CIDRS=172.20.0.0/24 \
+  -e TRUSTED_PROXY_CIDRS=172.17.0.1 \
   -e RATE_LIMIT_MAX=120 \
   solswap-indexer:release
 ```
@@ -143,7 +148,7 @@ After the mainnet identity/configuration deployment is updated:
 
 ```sh
 npm run smoke:production
-SOLSWAP_INDEXER_BASE_URL=https://si.soramitsu.io npm run smoke:production
+SOLSWAP_INDEXER_BASE_URL=https://indexer.solswap.io npm run smoke:production
 ```
 
 The smoke check validates API identity and required wallet/OpenAPI paths. The
@@ -154,9 +159,8 @@ hash `5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`, the slot is positive, and
 RPC cluster instead of trusting `chainId=solana:mainnet` labels or provider
 hostnames. The smoke refuses redirects, redacts secret-like diagnostics,
 accepts only exact JSON media types, applies a 10-second request deadline, and
-caps decoded responses at 1 MiB. It must fail both the current
-testnet/missing-identity deployment and any future case where SI is accidentally
-routed to the TON indexer.
+caps decoded responses at 1 MiB. It must fail for a testnet deployment and for an address
+that is accidentally routed to the TON indexer.
 
 Deployment evidence is tracked in
 `scripts/production-deployment-evidence.json`. Keep it blocked until the Docker

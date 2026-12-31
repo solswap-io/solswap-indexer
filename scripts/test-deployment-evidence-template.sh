@@ -105,7 +105,7 @@ const expectedServiceInfo = {
   ecosystem: 'solana',
   chainId: 'solana:mainnet',
   network: 'mainnet',
-  publicBaseUrl: 'https://si.soramitsu.io',
+  publicBaseUrl: 'https://indexer.solswap.io',
   readOnly: true,
   endpoints: {
     openapi: '/api/indexer/v1/openapi.json',
@@ -336,7 +336,7 @@ manifest.deploymentEvidence = [{
     ecosystem: 'solana',
     chainId: 'solana:mainnet',
     network: 'mainnet',
-    publicBaseUrl: 'https://si.soramitsu.io',
+    publicBaseUrl: 'https://indexer.solswap.io',
     readOnly: true,
     endpoints: {
       openapi: '/api/indexer/v1/openapi.json'

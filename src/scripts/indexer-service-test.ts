@@ -11,7 +11,7 @@ const wallet = key(1), asset = key(2), quote = key(3), market = key(4), baseVaul
 const spl = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 const token2022 = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
 function config(overrides: Partial<Config> = {}): Config {
-  return { host: '127.0.0.1', port: 0, rpcEndpoint: 'http://127.0.0.1:1', batchAuctionProgramId: program,
+  return { host: '127.0.0.1', port: 0, publicBaseUrl: 'https://indexer.solswap.io', rpcEndpoint: 'http://127.0.0.1:1', batchAuctionProgramId: program,
     dlmmProgramId: key(8), rfqProgramId: key(9), stableswapProgramId: key(10), farmsProgramId: null, perpsProgramId: null,
     optionsProgramId: null, primitivesProgramId: null, coverProgramId: null, launchpadProgramId: null,
     xorMint: quote, quoteUsdRate: 2, accountScanLimit: 10, marketScanLimit: 10, rpcBatchSize: 50, rpcBatchConcurrency: 2,
