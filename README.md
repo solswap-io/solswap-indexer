@@ -128,7 +128,8 @@ Environment variables:
 - `RATE_LIMIT_GLOBAL_WINDOW_MS` (default: `60000`)
 - `RATE_LIMIT_GLOBAL_MAX` (default: `10000`)
 - `RPC_RETRY_ATTEMPTS` (default: `3`)
-- `RPC_RETRY_BASE_DELAY_MS` (default: `250`)
+- `RPC_RETRY_BASE_DELAY_MS` (default: `500`; doubles after each attempt, so the default waits
+  outlast a provider limit that counts per second)
 
 ## API
 - `GET /api/indexer/v1/health`

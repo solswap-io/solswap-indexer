@@ -275,7 +275,7 @@ export function loadConfig(): Config {
     rateLimitGlobalWindowMs: envInt('RATE_LIMIT_GLOBAL_WINDOW_MS', 60_000, { min: 1 }),
     rateLimitGlobalMax: envInt('RATE_LIMIT_GLOBAL_MAX', 10_000, { min: 1 }),
     rpcRetryAttempts: envInt('RPC_RETRY_ATTEMPTS', 3, { min: 1 }),
-    rpcRetryBaseDelayMs: envInt('RPC_RETRY_BASE_DELAY_MS', 250, { min: 0 }),
+    rpcRetryBaseDelayMs: envInt('RPC_RETRY_BASE_DELAY_MS', 500, { min: 0 }),
   }
   if (config.ssMint && !config.xorMint) throw new Error('XOR_MINT must be set for SS/XOR.')
   if (config.ssMint && !config.dlmmProgramId) throw new Error('DLMM_PROGRAM_ID must be set for SS/XOR.')

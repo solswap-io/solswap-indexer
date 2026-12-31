@@ -175,7 +175,8 @@ export class IndexerService {
     if (network === 'testnet' && (config.host !== TESTNET_HOST || config.port !== TESTNET_PORT || config.rpcEndpoint !== TESTNET_RPC)) {
       throw new Error('Testnet requires the dedicated loopback listener and official testnet RPC')
     }
-    this.connection = new SolanaConnection(config.rpcEndpoint, 'confirmed')
+    // web3.js would repeat every rate-limited request four more times inside each attempt of withRpcRetry.
+    this.connection = new SolanaConnection(config.rpcEndpoint, { commitment: 'confirmed', disableRetryOnRateLimit: true })
     this.routePrograms = {
       batch: config.batchAuctionProgramId?.toBase58() ?? null,
       dlmm: config.dlmmProgramId?.toBase58() ?? null,

@@ -90,6 +90,25 @@ test('wallet history includes version 1 transactions and outlasts a rate limit i
   })
 })
 
+test('a refused request is retried only as often as RPC_RETRY_ATTEMPTS says', async () => {
+  let requests = 0
+  const server = createServer((_request, response) => {
+    requests += 1
+    response.writeHead(429, { 'content-type': 'text/plain' }).end('Too many requests')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const config = { rpcEndpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, accountScanLimit: 5,
+      marketScanLimit: 5, rpcBatchSize: 5, rpcBatchConcurrency: 1, cacheTtlMs: 0, cacheMaxEntries: 5, rpcRetryAttempts: 3,
+      rpcRetryBaseDelayMs: 0, quoteUsdRate: null } as Partial<Config> as Config
+    await assert.rejects(new IndexerService(config).getWalletTransactions(WALLET, null, 5), /getSignaturesForAddress_failed_after_3_attempts/)
+    assert.equal(requests, 3)
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
 test('an RPC error is reported and never read as a missing transaction', async () => {
   await withRpc(() => ({ error: { code: -32015, message: 'Transaction version (2) is not supported' } }), async (endpoint) => {
     await assert.rejects(new SolanaConnection(endpoint, 'confirmed').getParsedTransactions(['first']), /version \(2\) is not supported/)
