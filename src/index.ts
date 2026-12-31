@@ -110,6 +110,16 @@ export function safeErrorLogContext(error: unknown) {
   return errorCode ? { errorName, errorCode } : { errorName }
 }
 
+/**
+ * A failed start also names the check that refused it. The service's own codes are plain
+ * words joined by underscores. Any other text could hold the provider URL and is left out.
+ */
+export function startupFailureLogContext(error: unknown) {
+  const message = error instanceof Error ? error.message : ''
+  const context = safeErrorLogContext(error)
+  return /^[A-Za-z]+(_[A-Za-z0-9]+){1,9}$/.test(message) ? { ...context, reason: message } : context
+}
+
 export function buildApp(config: Config = loadConfig(), service: IndexerServiceApi = new IndexerService(config)) {
   const network = service instanceof IndexerService ? service.network : 'mainnet'
   const identity = networks[network]
@@ -475,7 +485,7 @@ async function start() {
 
 if (require.main === module) {
   start().catch((error) => {
-    logger.error(safeErrorLogContext(error), 'solswap-indexer failed to start')
+    logger.error(startupFailureLogContext(error), 'solswap-indexer failed to start')
     process.exit(1)
   })
 }

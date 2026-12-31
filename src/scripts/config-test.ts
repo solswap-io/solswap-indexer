@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { PublicKey } from '@solana/web3.js'
 
 import { loadConfig } from '../config'
+import { startupFailureLogContext } from '../index'
 import testnetAddresses from '../testnetAddresses.json'
 
 const controlledKeys = [
@@ -221,5 +222,22 @@ const refusedStart = spawnSync(process.execPath, [...process.execArgv, join(__di
 assert.equal(refusedStart.status, 1)
 assert.match(refusedStart.stdout, /"reason":"PERPS_PROGRAM_ID must be a valid Solana public key\."/)
 assert.doesNotMatch(refusedStart.stdout + refusedStart.stderr, /project-id|sensitive-value/)
+
+// The same holds for a start that the chain refuses: say which check failed, and nothing about the provider.
+const unreachable = spawnSync(process.execPath, [...process.execArgv, join(__dirname, '..', 'index.ts')], {
+  encoding: 'utf8',
+  env: {
+    ...process.env,
+    SOLANA_RPC_ENDPOINT: 'http://127.0.0.1:1/private/project-id?api-key=sensitive-value',
+    RPC_RETRY_ATTEMPTS: '1',
+  },
+})
+assert.equal(unreachable.status, 1)
+assert.match(unreachable.stdout, /"reason":"get(GenesisHash|Slot)_failed_after_1_attempts"/)
+assert.doesNotMatch(unreachable.stdout + unreachable.stderr, /project-id|sensitive-value/)
+assert.deepEqual(startupFailureLogContext(new Error('invalid_mainnet_program')), { errorName: 'Error', reason: 'invalid_mainnet_program' })
+for (const message of ['fetch failed for https://rpc.example.org/?api-key=x', 'c0ffee00c0ffee00', 'a_b c', '']) {
+  assert.deepEqual(startupFailureLogContext(new Error(message)), { errorName: 'Error' })
+}
 
 process.stdout.write('solswap config fail-closed tests passed\n')
