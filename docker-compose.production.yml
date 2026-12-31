@@ -10,6 +10,15 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 128
+    # The server also runs other services, so this one must not be able to take all of it.
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=16m
     ports:
@@ -28,7 +37,7 @@ services:
       RATE_LIMIT_GLOBAL_WINDOW_MS: "60000"
       RATE_LIMIT_GLOBAL_MAX: "10000"
       RPC_RETRY_ATTEMPTS: "3"
-      RPC_RETRY_BASE_DELAY_MS: "250"
+      RPC_RETRY_BASE_DELAY_MS: "500"
       LOG_LEVEL: info
       # A name without a value takes it from the shell or from `--env-file`, and
       # stays unset when neither has it.

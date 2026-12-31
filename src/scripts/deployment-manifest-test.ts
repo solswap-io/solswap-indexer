@@ -25,7 +25,9 @@ const requiredEnv: Array<[string, string]> = [
   ['RATE_LIMIT_GLOBAL_WINDOW_MS', '60000'],
   ['RATE_LIMIT_GLOBAL_MAX', '10000'],
   ['RPC_RETRY_ATTEMPTS', '3'],
-  ['RPC_RETRY_BASE_DELAY_MS', '250'],
+  ['RPC_RETRY_BASE_DELAY_MS', '500'],
+  // Otherwise every start of `npm start` asks the npm registry for a newer version.
+  ['NPM_CONFIG_UPDATE_NOTIFIER', 'false'],
   ['LOG_LEVEL', 'info'],
 ]
 
@@ -118,6 +120,9 @@ export function validateDeploymentManifest(root = process.cwd()) {
     [/cap_drop:\s*\n\s*- ALL/, 'Production Compose must drop all Linux capabilities.'],
     [/no-new-privileges:true/, 'Production Compose must prevent privilege escalation.'],
     [/pids_limit:\s*128/, 'Production Compose must bound process IDs.'],
+    [/^ {4}mem_limit: 512m\n {4}memswap_limit: 512m$/m, 'Production Compose must bound memory on a shared host.'],
+    [/^ {4}cpus: 1\.0$/m, 'Production Compose must bound CPU on a shared host.'],
+    [/max-size: 10m\n\s*max-file: "5"/, 'Production Compose must bound the container log.'],
     [/\/tmp:rw,noexec,nosuid,nodev,size=16m/, 'Production Compose must use a bounded no-exec tmpfs.'],
     [/SOLANA_RPC_ENDPOINT:\s*"\$\{SOLSWAP_SOLANA_RPC_ENDPOINT:\?/, 'Production Compose must require external mainnet RPC configuration.'],
     [/TRUSTED_PROXY_CIDRS:\s*"\$\{SOLSWAP_TRUSTED_PROXY_CIDRS:\?/, 'Production Compose must require explicit trusted proxy CIDRs.'],
@@ -312,6 +317,16 @@ const main = () => {
     },
     /must bound process IDs/,
   )
+  for (const [line, message] of [
+    ['    mem_limit: 512m\n', /must bound memory on a shared host/],
+    ['    cpus: 1.0\n', /must bound CPU on a shared host/],
+    ['        max-size: 10m\n', /must bound the container log/],
+  ] as const) {
+    assertRejectsFixture({
+      ...actualFiles,
+      [PRODUCTION_COMPOSE]: actualFiles[PRODUCTION_COMPOSE].replace(line, ''),
+    }, message)
+  }
   assertRejectsFixture(
     {
       ...actualFiles,

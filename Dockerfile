@@ -24,7 +24,8 @@ ENV NODE_ENV=production \
     RATE_LIMIT_GLOBAL_WINDOW_MS=60000 \
     RATE_LIMIT_GLOBAL_MAX=10000 \
     RPC_RETRY_ATTEMPTS=3 \
-    RPC_RETRY_BASE_DELAY_MS=250 \
+    RPC_RETRY_BASE_DELAY_MS=500 \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
     LOG_LEVEL=info
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./package.json
