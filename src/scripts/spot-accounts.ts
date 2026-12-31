@@ -40,15 +40,30 @@ export async function verifySpotAccounts(expected: Release) {
   const [config, configBump] = pda(registry, 'registry', 'config')
   const [guardian, guardianBump] = pda(registry, 'registry', 'guardian')
   const [gate] = pda(new PublicKey(expected.other.activationGate), 'activation_gate', 'config')
+  // The registry obeys the account that votes act through. A program address can never sign.
+  const [executor] = pda(new PublicKey(expected.other.governance), 'governance', 'executor')
   const [settings, settingsBump] = pda(dlmm, 'dlmm', 'config_v1')
   const [creation, creationBump] = pda(dlmm, 'dlmm', 'pool_creation_v1')
   const market = spotMarket({ dlmmProgramId: dlmm, ssMint: base, xorMint: quote })!
   const { pool, bump: poolBump, vaults } = market
+  const { routePrograms: routes, modulePrograms: positions, other } = expected
   const modules = [
     { id: 1, name: 'dlmm', program: dlmm.toBase58(), enabled: true },
-    { id: 6, name: 'perps', program: expected.modulePrograms.perps, enabled: false },
-    { id: 7, name: 'options', program: expected.modulePrograms.options, enabled: false },
-    { id: 13, name: 'primitives', program: expected.modulePrograms.primitives, enabled: false },
+    { id: 6, name: 'perps', program: positions.perps, enabled: false },
+    { id: 7, name: 'options', program: positions.options, enabled: false },
+    { id: 13, name: 'primitives', program: positions.primitives, enabled: false },
+    // A launch with six programs must keep every module whose program does not exist switched off.
+    ...(expected.spotSet ? [
+      { id: 2, name: 'batch', program: routes.batch, enabled: false },
+      { id: 3, name: 'treasury', program: other.treasury, enabled: true },
+      { id: 4, name: 'farms', program: positions.farms, enabled: false },
+      { id: 5, name: 'launchpad', program: positions.launchpad, enabled: false },
+      { id: 8, name: 'cover', program: positions.cover, enabled: false },
+      { id: 9, name: 'crankRewards', program: other.crankRewards, enabled: false },
+      { id: 10, name: 'rfq', program: routes.rfq, enabled: false },
+      { id: 11, name: 'stableswap', program: routes.stableswap, enabled: false },
+      { id: 12, name: 'referrals', program: other.referrals, enabled: false },
+    ] : []),
   ]
   const statusKeys = modules.map(({ id }) => moduleAddress(registry, id))
   const stableNames = ['usdc', 'usdt', 'kusd', 's3', 's3_lp']
@@ -74,7 +89,7 @@ export async function verifySpotAccounts(expected: Release) {
 
   // RegistryConfig, GuardianRecord and ModuleStatus layouts in solswap-common.
   const cfg = account('registry', configInfo, registry, 99, configBump)
-  if (key(cfg, 2).toBase58() !== expected.other.governance || !key(cfg, 34).equals(gate) ||
+  if (!key(cfg, 2).equals(executor) || !key(cfg, 34).equals(gate) ||
       cfg[66] !== 1 || !cfg.readBigUInt64LE(67)) throw new Error('Registry is inactive or incorrectly configured')
   const record = account('guardian', guardianInfo, registry, 42, guardianBump)
   const signer = key(record, 2)

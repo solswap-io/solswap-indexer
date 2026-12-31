@@ -164,6 +164,36 @@ const assertSmokeRejectsBeforeFetch = async (baseUrl: string, expected: RegExp) 
   }
 }
 
+/** The launch with six programs: the indexer may name only the DLMM, because the others do not exist yet. */
+async function testSpotProgramSet() {
+  const applied = spotArtifact('spot')
+  const ids = applied.releaseProgramIds
+  const release = spotRelease(applied)
+  assert.equal(Object.keys(ids).length, 19)
+  assert.throws(() => spotRelease({ ...applied, mainnetLaunch: { ...applied.mainnetLaunch, programSet: 'all' } }), /Unknown program set/)
+  assert.throws(() => spotRelease({ ...applied, releaseProgramIds: { ...ids, sccp: new PublicKey(90).toBase58() } }),
+    /Unexpected programs/)
+  // Without the marker the same file is a full launch that lacks its bridge.
+  assert.throws(() => spotRelease({ ...spotArtifact('spot'), mainnetLaunch: spotArtifact().mainnetLaunch }), /address for sccp/)
+  const none = { farms: null, cover: null, launchpad: null, perps: null, options: null, primitives: null }
+  const capabilities = {
+    enabledRoutes: ['dlmm'],
+    routePrograms: { batch: null, dlmm: ids.dlmm, rfq: null, stableswap: null } as Record<string, string | null>,
+    modulePrograms: none as Record<string, string | null>,
+    quoteMint: release.quoteMint,
+    spotMarket: { pool: release.pool, baseMint: release.ssMint, quoteMint: release.quoteMint, commitment: 'finalized' },
+  }
+  const compare = (override: object) => runSpotSmoke(applied, async () => Response.json({
+    ...validRoutes()['/api/indexer/v1/health'].body as object, capabilities: { ...capabilities, ...override },
+  }))
+  assert.equal((await compare({})).latestSlot, 123)
+  await assert.rejects(compare({ enabledRoutes: ['dlmm', 'stableswap'] }), /enabled spot routes/)
+  await assert.rejects(compare({ enabledRoutes: [] }), /enabled spot routes/)
+  await assert.rejects(compare({ routePrograms: { ...capabilities.routePrograms, stableswap: ids.stableswap } }), /routePrograms.stableswap/)
+  await assert.rejects(compare({ routePrograms: { ...capabilities.routePrograms, dlmm: ids.rfq } }), /routePrograms.dlmm/)
+  await assert.rejects(compare({ modulePrograms: { ...none, farms: ids.farms } }), /modulePrograms.farms/)
+}
+
 async function testSpotRelease() {
   const applied = spotArtifact()
   const ids = applied.releaseProgramIds
@@ -174,7 +204,7 @@ async function testSpotRelease() {
   for (const indexerHttpEndpoint of [
     'https://test.solswap.io', 'https://TEST.SOLSWAP.IO:443', 'https://%74est.solswap.io',
     'https://test.solswap.io.', 'https://indexer.test.solswap.io', 'https://preview.chatgpt.site',
-    undefined, 'https://si.soramitsu.io', 'https://solswap-indexer.sora', 'https://solswap-indexer.sora.mon.taira.sora.net',
+    undefined, 'https://si.soramitsu.io', 'https://fixture.invalid', 'https://solswap-indexer.sora', 'https://solswap-indexer.sora.mon.taira.sora.net',
     'https://taira.sora.org', 'https://si.soramitsu.io./', 'https://CHANGE_ME_SORACLOUD_ROUTE_HOST',
     'http://indexer.solswap.io', 'https://indexer.solswap.io/sorafs/', 'https://indexer.solswap.io?key=secret',
     'https://token@indexer.solswap.io', 'https://127.0.0.1', 'https://testnet.invalid',
@@ -217,6 +247,7 @@ async function testSpotRelease() {
     const mints = { ...applied.mainnetLaunch.mints, [name]: new PublicKey(88).toBase58() }
     assert.throws(() => spotRelease({ ...applied, mainnetLaunch: { ...applied.mainnetLaunch, mints } }), /pinned mint/)
   }
+  await testSpotProgramSet()
   const capabilities = {
     enabledRoutes: ['batch', 'dlmm', 'rfq', 'stableswap'],
     routePrograms: { batch: ids.batchAuction, dlmm: ids.dlmm, rfq: ids.rfq, stableswap: ids.stableswap },

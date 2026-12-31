@@ -3,12 +3,13 @@ import { PublicKey, SYSVAR_CLOCK_PUBKEY } from '@solana/web3.js'
 import { PRODUCTION_ORIGIN, SOLANA_MAINNET_GENESIS_HASH } from '../solanaIdentity'
 import { spotRelease } from './spot-release'
 
-export function spotArtifact() {
+/** With `programSet: 'spot'`, what `deploy_mainnet.py --program-set spot` writes: no bridge, 14 reserved addresses. */
+export function spotArtifact(programSet?: 'spot') {
   const names = ['batchAuction', 'dlmm', 'rfq', 'stableswap', 'farms', 'cover', 'launchpad', 'perps', 'options', 'primitives',
     'activationGate', 'registry', 'treasury', 'riskController', 'crankRewards', 'derivativesMatching',
     'governance', 'oracleBuffer', 'referrals']
   const key = (i: number) => new PublicKey(i).toBase58()
-  const ids = Object.fromEntries([...names, 'sccp', 'sccpVerifier'].map((name, i) => [name, key(i + 1)]))
+  const ids = Object.fromEntries([...names, ...(programSet ? [] : ['sccp', 'sccpVerifier'])].map((name, i) => [name, key(i + 1)]))
   const programs = Object.fromEntries(names.map(name => [
     'solswap-' + name.replace(/[A-Z]/g, c => '-' + c.toLowerCase()), ids[name],
   ]))
@@ -21,7 +22,7 @@ export function spotArtifact() {
   }
   return {
     deployment_label: 'mainnet-v1', cluster, payer: key(45),
-    mainnetLaunch: { cluster: 'mainnet-beta', mints },
+    mainnetLaunch: { cluster: 'mainnet-beta', mints, ...(programSet ? { programSet } : {}) },
     releaseDefaults: {
       ssMint: mints.ss, xorMint: mints.xor, s3Mint: mints.s3,
       indexerHttpEndpoint: PRODUCTION_ORIGIN, rpcEndpoint: cluster,
@@ -30,18 +31,17 @@ export function spotArtifact() {
   }
 }
 
-const release = spotRelease(spotArtifact())
 const slot = 256
 const now = BigInt(Math.floor(Date.now() / 1000))
-const registry = release.other.registry
-const dlmm = release.routePrograms.dlmm
 const bytes = (str: string) => new PublicKey(str).toBuffer()
 function derive(owner: string, ...seeds: (string | Buffer)[]) {
   const [key, bump] = PublicKey.findProgramAddressSync(seeds.map(v => Buffer.from(v)), new PublicKey(owner))
   return { key: key.toBase58(), bump }
 }
 
-export function fixture() {
+export function fixture(release = spotRelease(spotArtifact())) {
+  const { registry } = release.other
+  const { dlmm } = release.routePrograms
   const values = new Map<string, { owner: string; data: Buffer }>()
   function add(key: string, owner: string, size: number, bump?: number, version = 1) {
     const data = Buffer.alloc(size)
@@ -57,7 +57,7 @@ export function fixture() {
   clock.writeBigInt64LE(now, 32)
   const reg = derive(registry, 'solswap', 'registry', 'config')
   const cfg = add(reg.key, registry, 99, reg.bump)
-  bytes(release.other.governance).copy(cfg, 2)
+  bytes(derive(release.other.governance, 'solswap', 'governance', 'executor').key).copy(cfg, 2)
   bytes(derive(release.other.activationGate, 'solswap', 'activation_gate', 'config').key).copy(cfg, 34)
   cfg[66] = 1
   cfg.writeBigUInt64LE(86400n, 67)
@@ -67,13 +67,18 @@ export function fixture() {
   new PublicKey(100).toBuffer().copy(record, 2)
   record.writeBigInt64LE(now + 86400n, 34)
   const status = new Map<number, Buffer>()
-  for (const [id, address] of [[1, dlmm], [6, release.modulePrograms.perps], [7, release.modulePrograms.options],
-    [13, release.modulePrograms.primitives]] as const) {
+  // Module ids of solswap-common. The registry holds a row for each of them.
+  const { routePrograms: routes, modulePrograms: positions, other } = release
+  const programs = [dlmm, routes.batch, other.treasury, positions.farms, positions.launchpad, positions.perps, positions.options,
+    positions.cover, other.crankRewards, routes.rfq, routes.stableswap, other.referrals, positions.primitives]
+  for (const [i, address] of programs.entries()) {
+    const id = i + 1
+    const enabled = release.spotSet ? id === 1 || id === 3 : ![6, 7, 13].includes(id)
     const module = derive(registry, 'solswap', 'registry', 'module', Buffer.from([id, 0, 0, 0]))
     const row = add(module.key, registry, 58, module.bump)
     row.writeUInt32LE(id, 2)
-    row[6] = id === 1 ? 1 : 0
-    row[9] = id === 1 ? 0 : 128
+    row[6] = Number(enabled)
+    row[9] = enabled ? 0 : 128
     bytes(address).copy(row, 10)
     row.writeBigUInt64LE(BigInt(id), 50)
     status.set(id, row)

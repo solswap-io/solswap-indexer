@@ -16,6 +16,7 @@ async function run() {
   const originalFetch = globalThis.fetch
   let state = fixture()
   const calls: string[] = []
+  let accounts = 19
   globalThis.fetch = async (url, init) => {
     assert.equal(String(url), release.rpc)
     assert.equal(init?.method, 'POST')
@@ -25,7 +26,7 @@ async function run() {
     if (method === 'getGenesisHash') return Response.json({ jsonrpc: '2.0', id, result: state.genesis })
     assert.equal(method, 'getMultipleAccounts')
     assert.equal(params[1].commitment, 'finalized')
-    assert.equal(params[0].length, 19)
+    assert.equal(params[0].length, accounts)
     const value = params[0].map((key: string) => {
       const row = state.values.get(key)
       if (!row) return null
@@ -84,6 +85,26 @@ async function run() {
       await reject(t => t.vaults[i].writeBigUInt64LE(1n, 64), /invalid_dlmm_vault/)
       await reject(t => { t.vaults[i][108] = 2 }, /invalid_dlmm_vault/)
       await reject(t => { t.vaults[i][32] ^= 1 }, /invalid_dlmm_vault/)
+    }
+    // A vote acts through the executor of the governance program. The program itself can never sign.
+    await reject(t => bytes(release.other.governance).copy(t.cfg, 2), /Registry/)
+
+    // The launch with six programs: dlmm and treasury on, the other eleven modules explicitly off.
+    const spot = spotRelease(spotArtifact('spot'))
+    const rejectSpot = async (change: (test: typeof state) => void, error: RegExp) => {
+      state = fixture(spot)
+      change(state)
+      await assert.rejects(verifySpotAccounts(spot), error)
+    }
+    accounts = 28
+    state = fixture(spot)
+    assert.deepEqual((await verifySpotAccounts(spot)).disabled, ['perps', 'options', 'primitives', 'batch', 'farms',
+      'launchpad', 'cover', 'crankRewards', 'rfq', 'stableswap', 'referrals'])
+    for (const [id, row] of state.status) {
+      assert.equal(row[6], id === 1 || id === 3 ? 1 : 0)
+      await rejectSpot(t => { t.status.get(id)![6] ^= 1 }, /switch/)
+      await rejectSpot(t => { t.status.get(id)![9] ^= 128 }, /switch/)
+      await rejectSpot(t => bytes(registry).copy(t.status.get(id)!, 10), /switch/)
     }
     console.log('Verified spot registry, guardian, explicit derivative disables, SS/XOR pool terms and full-width reserves')
   } finally {

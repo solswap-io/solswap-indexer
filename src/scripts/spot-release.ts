@@ -13,8 +13,8 @@ function fields(value: unknown, name: string): Fields {
   return value as Fields
 }
 
-const routeNames = ['batch', 'dlmm', 'rfq', 'stableswap']
-const moduleNames = ['farms', 'cover', 'launchpad', 'perps', 'options', 'primitives']
+const routeNames = ['batch', 'dlmm', 'rfq', 'stableswap'] as const
+const moduleNames = ['farms', 'cover', 'launchpad', 'perps', 'options', 'primitives'] as const
 
 // Keep this in sync with the public release validator.
 function publicEndpoint(endpoint: unknown, indexer: boolean) {
@@ -68,7 +68,7 @@ export function spotRelease(value: unknown) {
     seen.add(id)
     return id
   }
-  const readIds = (names: string[]) => Object.fromEntries(names.map(name => {
+  const readIds = (names: readonly string[]) => Object.fromEntries(names.map(name => {
     const key = name === 'batch' ? 'batchAuction' : name
     const deployed = programs['solswap-' + key.replace(/[A-Z]/g, c => '-' + c.toLowerCase())]
     return [name, address(name, ids[key], deployed)]
@@ -79,9 +79,18 @@ export function spotRelease(value: unknown) {
   // The deployed risk engine has no entry in the generated web manifest.
   const engine = programs['solswap-risk-engine']
   address('riskEngine', engine, 'riskEngine' in ids ? ids.riskEngine : engine)
-  for (const key of ['sccp', 'sccpVerifier']) address(key, ids[key], ids[key])
-  if (Object.keys(programs).length !== 20 || Object.keys(ids).length !== ('riskEngine' in ids ? 22 : 21)) {
+  // `deploy_mainnet.py --program-set spot` deploys six programs. The other 14 addresses are reserved, and there is no bridge.
+  if ('programSet' in launch && launch.programSet !== 'spot') throw new Error('Unknown program set in release')
+  const spotSet = launch.programSet === 'spot'
+  const bridge = spotSet ? [] : ['sccp', 'sccpVerifier']
+  for (const key of bridge) address(key, ids[key], ids[key])
+  if (Object.keys(programs).length !== 20 || Object.keys(ids).length !== 19 + bridge.length + Number('riskEngine' in ids)) {
     throw new Error('Unexpected programs in release')
+  }
+  // The indexer refuses to start with a program that does not exist, so a spot launch gives it only the DLMM.
+  const expectedCapabilities = {
+    routePrograms: Object.fromEntries(routeNames.map(name => [name, spotSet && name !== 'dlmm' ? null : routePrograms[name]])),
+    modulePrograms: Object.fromEntries(moduleNames.map(name => [name, spotSet ? null : modulePrograms[name]])),
   }
   const payer = address('payer', artifact.payer, artifact.payer)
   const book = fields(launch.mints, 'mainnetLaunch.mints')
@@ -96,21 +105,23 @@ export function spotRelease(value: unknown) {
   const { xor: quoteMint, ss: ssMint, s3: s3Mint } = mints
   const market = spotMarket({ dlmmProgramId: new PublicKey(routePrograms.dlmm),
     ssMint: new PublicKey(ssMint), xorMint: new PublicKey(quoteMint) })!
-  return { origin, rpc, payer, routePrograms, modulePrograms, other, quoteMint, ssMint, s3Mint, mints, pool: market.address }
+  return { origin, rpc, payer, spotSet, routePrograms, modulePrograms, expectedCapabilities, other, quoteMint, ssMint, s3Mint, mints, pool: market.address }
 }
 
 function checkSpotCapabilities(value: unknown, expected: ReturnType<typeof spotRelease>) {
   const actual = fields(value, 'health capabilities')
   const enabled = actual.enabledRoutes
-  if (!Array.isArray(enabled) || enabled.length !== routeNames.length || !routeNames.every(name => enabled.includes(name))) {
+  const routes = routeNames.filter(name => expected.expectedCapabilities.routePrograms[name])
+  if (!Array.isArray(enabled) || enabled.length !== routes.length || !routes.every(name => enabled.includes(name))) {
     throw new Error('Missing or unexpected enabled spot routes')
   }
   for (const group of ['routePrograms', 'modulePrograms'] as const) {
     const ids = fields(actual[group], group)
-    if (Object.keys(ids).length !== Object.keys(expected[group]).length) {
+    const wanted = expected.expectedCapabilities[group]
+    if (Object.keys(ids).length !== Object.keys(wanted).length) {
       throw new Error('Unexpected count of ' + group)
     }
-    for (const [name, address] of Object.entries(expected[group])) {
+    for (const [name, address] of Object.entries(wanted)) {
       if (ids[name] !== address) throw new Error('Mainnet release mismatch in ' + group + '.' + name)
     }
   }
