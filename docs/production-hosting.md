@@ -30,7 +30,7 @@ Measured on 2026-12-31 with the production image and the limits of
 
 | Resource | Measured | Limit |
 | --- | --- | --- |
-| Memory | 45 MiB idle, 74 MB peak during 600 requests per second | 512 MB, no swap |
+| Memory | 45 to 91 MiB idle, 74 MB peak during 600 requests per second | 512 MB, no swap |
 | CPU | under 1 % idle, up to 80 % of one core at 600 requests per second | 1 core |
 | Processes | 24 | 128 |
 | Disk | 91 MB image to transfer, 431 MB unpacked, no data directory | 50 MB of logs |
@@ -43,9 +43,10 @@ RPC calls for one answer that is not cached:
 | Health | 2 | 2, at most once every 5 seconds |
 | Page of the SS/XOR market with 16 transactions | 20 | 2 to 5 |
 | Wallet balances | 5 | 5 |
-| Wallet history of 50 transactions | 53 | 53 |
+| Wallet history of 50 transactions | 53, without retries | 53 |
 
 The market pages were measured against the testnet programs, because mainnet has none.
+Every other number comes from mainnet.
 
 ### RPC provider
 
@@ -53,13 +54,15 @@ The provider, not the server, sets the limit.
 
 | Provider without cost | Result |
 | --- | --- |
-| `api.mainnet-beta.solana.com`, no account | About 10 transactions per 10 seconds, so a page of 16 fails with HTTP 503. With `MARKET_SCAN_LIMIT=8`, `ACCOUNT_SCAN_LIMIT=8` and `RPC_BATCH_SIZE=8` all four market routes worked. Solana does not intend it for production. |
+| `api.mainnet-beta.solana.com`, no account | About 10 transactions per 10 seconds, so a page of 16 fails with HTTP 503. The official testnet endpoint refused such pages in the same way, and there all four market routes worked with `MARKET_SCAN_LIMIT=8`, `ACCOUNT_SCAN_LIMIT=8` and `RPC_BATCH_SIZE=8`. Solana does not intend these endpoints for production. |
 | `solana-rpc.publicnode.com`, no account | One transaction per batch, 10 accounts per call, and no wallet balances. Liquidity pages and balances fail. |
 | Helius free plan, account needed | 1,000,000 credits a month and 10 requests per second. Not tested. |
 | Alchemy free plan, account needed | 30,000,000 compute units a month. Not tested. |
 
 `ops/production.env.template` holds the small limits, so the service starts without an
-account. Use the public endpoint only until the owner has a free key. One market answer that
+account. With them, entry prices cover only the last 8 transactions of a wallet, and a
+request for more than 8 wallet transactions answers HTTP 400. Use the public endpoint only
+until the owner has a free key, then remove the two scan limits. One market answer that
 is read once a minute for a month costs about 170,000 calls. Before finalized transactions
 were kept in memory it cost about 860,000.
 
@@ -87,7 +90,8 @@ Sources, read on 2026-12-31:
 [Helius](https://www.helius.dev/docs/billing/plans) and its
 [rate limits](https://www.helius.dev/docs/billing/rate-limits),
 [Solana public endpoints](https://solana.com/docs/references/clusters).
-The Koyeb limits come from search results only.
+The Koyeb limits and the statement about the Solana endpoints come from search results,
+because both pages refused the request. The limits in the provider table were measured.
 
 **Recommendation: the existing server.** It is the only option that is free, always on
 and has no charge above a limit. Oracle Cloud is the fallback if the server fails the
