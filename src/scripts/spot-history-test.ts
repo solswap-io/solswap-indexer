@@ -118,7 +118,7 @@ function ledger() {
 async function run() {
   const service = new IndexerService(config)
   let state = accounts(), rows = ledger(), slot = 256
-  let missing = false, duplicate = false, wrongCommitment = false
+  let missing = false, duplicate = false, wrongCommitment = false, transactionsRead = 0
   const loader = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
   const executable = Buffer.alloc(36)
   executable.writeUInt32LE(2, 0)
@@ -139,6 +139,7 @@ async function run() {
     },
     getParsedTransactions: async (sigs: string[], options: { commitment: string }) => {
       assert.equal(options.commitment, 'finalized')
+      transactionsRead += sigs.length
       return sigs.map(sig => missing ? null : rows.find(row => row.transaction.signatures[0] === sig))
     },
     getMultipleAccountsInfoAndContext: async (keys: PublicKey[], opts: string | { commitment: string }) => {
@@ -197,6 +198,12 @@ async function run() {
     assert.equal(seen.length, 4)
     await assert.rejects(verifySpotPages(release, { baseDecimals: 9, quoteDecimals: 9 },
       async () => Response.json(page)), /Invalid finalized/)
+    // A finalized transaction never changes, so every page above together read each of the three once.
+    assert.equal(transactionsRead, 3)
+    const kept = (service as unknown as { finalizedTransactions: Map<string, unknown> }).finalizedTransactions
+    for (let i = 0; i < 1_500; i += 1) kept.set('old' + i, {})
+    await get(lp)
+    assert.equal(kept.size, 1_000)
     config.marketScanLimit = 1
     const first = await get(lp)
     assert.equal(first.total, 0)
@@ -212,10 +219,15 @@ async function run() {
     rows = []
     await get(lp, 503)
     assert.equal((await get(wallet(alice) + 'swaps' + marketQuery)).total, 0)
+    // The cases below change transactions that were read before, which a real chain cannot do.
+    const forget = () => kept.clear()
     rows = ledger()
     rows[0].meta.postTokenBalances.push(rows[0].meta.postTokenBalances[0])
+    forget()
     await get(swaps, 503)
+    // A refused page leaves nothing behind.
     rows = ledger()
+    assert.equal((await get(swaps)).total, 2)
     wrongCommitment = true
     await get(lp, 503)
     wrongCommitment = false
@@ -223,15 +235,18 @@ async function run() {
     await get(swaps, 503)
     duplicate = false
     missing = true
+    forget()
     await get(lp, 503)
     missing = false
     slot = 100
     await get(swaps, 503)
     slot = 256
     rows[0].meta.postTokenBalances[0].uiTokenAmount.decimals = 9
+    forget()
     await get(swaps, 503)
     rows = ledger()
     rows[0].meta.innerInstructions[0].instructions[0].parsed.info.amount = '1'
+    forget()
     await get(swaps, 503)
     rows = ledger()
     state.clock.writeBigInt64LE(1n, 32)

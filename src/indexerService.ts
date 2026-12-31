@@ -158,6 +158,7 @@ const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ
 const UPGRADEABLE_LOADER = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
 const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
 const CLUSTER_HEALTH_CACHE_TTL_MS = 5_000
+const MAX_FINALIZED_TRANSACTIONS = 1_000
 
 function tokenLeg(mint: string, amount: bigint, decimals: number): TokenLeg {
   return { mint, amount: Number(amount) / 10 ** decimals }
@@ -167,6 +168,8 @@ export class IndexerService {
   private readonly connection: Connection
   private readonly cache = new Map<string, CacheEntry<unknown>>()
   private readonly inFlight = new Map<string, Promise<unknown>>()
+  /** Finalized transactions from pages that passed every check, oldest first. */
+  private readonly finalizedTransactions = new Map<string, ParsedTransactionWithMeta>()
   private readonly routePrograms: RouteConfig
   private readonly quoteMint: string | null
   private readonly spot: ReturnType<typeof spotMarket>
@@ -760,17 +763,37 @@ export class IndexerService {
     const limit = Math.min(kind === 'swaps' && wallet ? this.config.accountScanLimit : this.config.marketScanLimit, 16)
     // Pool pages can be shared across LPs. Never cache a wallet-filtered result under a pool key.
     const key = ['finalized', kind, kind === 'swaps' ? wallet : null, before].join(':')
-    const page = await this.memoize(key, () => spotHistory({
-      signatures: (address, limit, cursor) => this.withRpcRetry(
-        () => this.connection.getSignaturesForAddress(address, { limit, before: cursor ?? undefined }, 'finalized'),
-        'getSignaturesForAddress',
-      ),
-      parsed: signatures => this.loadParsedTransactions(signatures, 'finalized'),
-      snapshot: (addresses, minContextSlot) => this.withRpcRetry(
-        () => this.connection.getMultipleAccountsInfoAndContext(addresses, { commitment: 'finalized', minContextSlot }),
-        'getMultipleAccounts',
-      ),
-    }, spot, kind, wallet, limit, before), Math.min(this.config.cacheTtlMs, 2_000))
+    const page = await this.memoize(key, async () => {
+      const read = new Map<string, ParsedTransactionWithMeta>()
+      const history = await spotHistory({
+        signatures: (address, limit, cursor) => this.withRpcRetry(
+          () => this.connection.getSignaturesForAddress(address, { limit, before: cursor ?? undefined }, 'finalized'),
+          'getSignaturesForAddress',
+        ),
+        parsed: async signatures => {
+          for (const signature of signatures) {
+            const known = this.finalizedTransactions.get(signature)
+            if (known) read.set(signature, known)
+          }
+          const loaded = await this.loadParsedTransactions(signatures.filter(signature => !read.has(signature)), 'finalized')
+          for (const tx of loaded) read.set(tx.transaction.signatures[0], tx)
+          return signatures.flatMap(signature => read.get(signature) ?? [])
+        },
+        snapshot: (addresses, minContextSlot) => this.withRpcRetry(
+          () => this.connection.getMultipleAccountsInfoAndContext(addresses, { commitment: 'finalized', minContextSlot }),
+          'getMultipleAccounts',
+        ),
+      }, spot, kind, wallet, limit, before)
+      // Only now: a page that was refused must be read again in full.
+      for (const [signature, tx] of read) {
+        this.finalizedTransactions.delete(signature)
+        this.finalizedTransactions.set(signature, tx)
+      }
+      while (this.finalizedTransactions.size > MAX_FINALIZED_TRANSACTIONS) {
+        this.finalizedTransactions.delete(this.finalizedTransactions.keys().next().value as string)
+      }
+      return history
+    }, Math.min(this.config.cacheTtlMs, 2_000))
     if (page.kind === 'liquidity') {
       const { kind: _, ...details } = page
       const events = wallet ? page.events.filter(e => e.wallet === wallet) : page.events
